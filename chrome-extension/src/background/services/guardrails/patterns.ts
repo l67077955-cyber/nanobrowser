@@ -136,23 +136,3 @@ export const STRICT_PATTERNS: SecurityPattern[] = [
 export function getPatterns(strict: boolean = false): SecurityPattern[] {
   return strict ? [...SECURITY_PATTERNS, ...STRICT_PATTERNS] : SECURITY_PATTERNS;
 }
-
-/**
- * Tags to preserve during sanitization (wrapped content tags)
- */
-export const PRESERVED_TAGS = [
-  'nano_untrusted_content',
-  'nano_user_request',
-  'nano_attached_files',
-  'nano_file_content',
-];
-
-/**
- * Check if a tag should be preserved during sanitization
- * @param tag - The tag to check
- * @returns True if the tag should be preserved
- */
-export function isPreserveTag(tag: string): boolean {
-  const tagName = tag.replace(/<\/?|\s|>/g, '').toLowerCase();
-  return PRESERVED_TAGS.includes(tagName);
-}

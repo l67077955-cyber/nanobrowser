@@ -18,9 +18,6 @@ export const USER_REQUEST_TAG_END = '</nano_user_request>';
 export const ATTACHED_FILES_TAG_START = '<nano_attached_files>';
 export const ATTACHED_FILES_TAG_END = '</nano_attached_files>';
 
-export const FILE_CONTENT_TAG_START = '<nano_file_content>';
-export const FILE_CONTENT_TAG_END = '</nano_file_content>';
-
 /**
  * Remove think tags from model output
  * Some models use <think> tags for internal reasoning that should be removed
@@ -165,12 +162,13 @@ export function escapeStrayQuotes(json: string): string {
         i++;
       } else if (c === '"') {
         const rest = json.slice(i + 1, i + 200);
+        // only the bracket that closes the container the value is in can end it: a `]` in the text of a value
+        // that sits in an object closes nothing, so a quote followed by one is part of the value
+        const inArray = containers[containers.length - 1] === '[';
         const ends = isKey
           ? /^\s*:/.test(rest)
-          : /^\s*([}\]]|$)/.test(rest) ||
-            (containers[containers.length - 1] === '['
-              ? /^\s*,\s*["{[\d\-tfn]/.test(rest)
-              : /^\s*,\s*"[A-Za-z_][\w-]*"\s*:/.test(rest));
+          : (inArray ? /^\s*(\]|$)/ : /^\s*(}|$)/).test(rest) ||
+            (inArray ? /^\s*,\s*["{[\d\-tfn]/.test(rest) : /^\s*,\s*"[A-Za-z_][\w-]*"\s*:/.test(rest));
         out += ends ? c : '\\"';
         if (ends) inString = false;
       } else if (c === '\n') {

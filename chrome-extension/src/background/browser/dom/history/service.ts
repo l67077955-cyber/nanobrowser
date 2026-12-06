@@ -87,6 +87,34 @@ async function hashDomHistoryElement(domHistoryElement: DOMHistoryElement): Prom
 }
 
 /**
+ * The hash of an element's branch path alone, to tell the elements of one state from another's.
+ *
+ * `hashDomElement` hashes three things with SHA-256, each one a round trip to the thread pool, and a caller
+ * that reads only the branch path pays for all three. This one is synchronous and needs no digest: the branch
+ * paths of a state are only ever compared with the branch paths of another state, so the hash has to be
+ * stable, not cryptographic.
+ */
+export function branchPathHash(domElement: DOMElementNode): string {
+  const parentBranchPath = _getParentBranchPath(domElement);
+  if (parentBranchPath.length === 0) return '';
+  return hashString(parentBranchPath.join('/'));
+}
+
+/** cyrb53, as the trace recorder uses for its message keys: 64 bits and the length, without a digest */
+function hashString(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}-${text.length}`;
+}
+
+/**
  * Hash a DOM element
  */
 export async function hashDomElement(domElement: DOMElementNode): Promise<HashedDomElement> {

@@ -1,5 +1,5 @@
 import type { CoordinateSet, HashedDomElement, ViewportInfo } from './history/view';
-import { HistoryTreeProcessor } from './history/service';
+import { HistoryTreeProcessor, branchPathHash } from './history/service';
 import { capTextLength } from '../util';
 
 /** Attributes shown longer than the usual 15 characters: a link cut short gets opened as a broken URL */
@@ -639,33 +639,11 @@ export interface DOMState {
   selectorMap: Map<number, DOMElementNode>;
 }
 
-export function domElementNodeToDict(elementTree: DOMBaseNode): unknown {
-  function nodeToDict(node: DOMBaseNode): unknown {
-    if (node instanceof DOMTextNode) {
-      return {
-        type: 'text',
-        text: node.text,
-      };
-    }
-    if (node instanceof DOMElementNode) {
-      return {
-        type: 'element',
-        tagName: node.tagName,
-        attributes: node.attributes,
-        highlightIndex: node.highlightIndex,
-        children: node.children.map(child => nodeToDict(child)),
-      };
-    }
-
-    return {};
-  }
-
-  return nodeToDict(elementTree);
-}
-
 export async function calcBranchPathHashSet(state: DOMState): Promise<Set<string>> {
-  const pathHashes = new Set(
-    await Promise.all(Array.from(state.selectorMap.values()).map(async value => (await value.hash()).branchPathHash)),
-  );
+  // only the branch path is read here, and only ever compared with another set from this function, so the
+  // hashes need to be stable rather than cryptographic: the SHA-256 of hash() cost three threadpool round
+  // trips per element, two of them for hashes nobody reads
+  const pathHashes = new Set<string>();
+  for (const node of state.selectorMap.values()) pathHashes.add(branchPathHash(node));
   return pathHashes;
 }

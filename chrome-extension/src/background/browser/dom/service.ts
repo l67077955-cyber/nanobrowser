@@ -35,7 +35,6 @@ export interface FrameInfo {
 declare global {
   interface Window {
     buildDomTree: (args: BuildDomTreeArgs) => RawDomTreeNode | null;
-    turn2Markdown: (selector?: string) => string;
     parserReadability: () => ReadabilityResult | null;
   }
 }
@@ -61,32 +60,6 @@ function inTime<T>(work: Promise<T>, timeoutMs = SCRIPT_TIMEOUT_MS): Promise<T> 
     );
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
-}
-
-/**
- * Get the markdown content for the current page.
- * @param tabId - The ID of the tab to get the markdown content for.
- * @param selector - The selector to get the markdown content for. If not provided, the body of the entire page will be converted to markdown.
- * @returns The markdown content for the selected element on the current page.
- */
-export async function getMarkdownContent(tabId: number, selector?: string): Promise<string> {
-  const results = await inTime(
-    chrome.scripting.executeScript({
-      injectImmediately: true,
-      target: { tabId: tabId },
-      func: sel => {
-        return window.turn2Markdown(sel);
-      },
-      args: [selector || ''], // Pass the selector as an argument
-    }),
-    30000,
-  );
-
-  const result = results[0]?.result;
-  if (!result) {
-    throw new Error('Failed to get markdown content');
-  }
-  return result as string;
 }
 
 /**
