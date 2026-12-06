@@ -1,0 +1,5 @@
+# TLC output and the tools jar are not part of the repo.
+out/
+states/
+tla2tools.jar
+*_TTrace_*
