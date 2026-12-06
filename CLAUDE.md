@@ -75,7 +75,7 @@ This is a **monorepo** using **Turbo** for build orchestration and **pnpm worksp
 - `ui/` - Shared React components
 - `schema-utils/` - Validation schemas
 - `i18n/` - Internationalization
-- Others: `dev-utils/`, `zipper/`, `vite-config/`, `tailwind-config/`, `hmr/`,
+- Others: `dev-utils/`, `zipper/`, `vite-config/`, `tailwind-config/`,
   `tsconfig/`
 
 ### Multi-Agent System
@@ -109,7 +109,7 @@ Agent logic is under `chrome-extension/src/background/agent/`.
 ## Development Notes
 
 - Extension loads as unpacked from `dist/` directory after build
-- Hot reload works in development mode via Vite HMR
+- Development mode rebuilds on change; the extension is then reloaded by hand in `chrome://extensions/`
 - Background scripts run as service workers (Manifest V3)
 - Content scripts inject into web pages for DOM access
 - Multi-agent coordination happens through Chrome messaging APIs

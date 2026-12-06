@@ -3,7 +3,6 @@ import { execSync } from 'node:child_process';
 import { defineConfig, type PluginOption, loadEnv } from 'vite';
 import libAssetsPlugin from '@laynezh/vite-plugin-lib-assets';
 import makeManifestPlugin from './utils/plugins/make-manifest-plugin';
-import { watchPublicPlugin, watchRebuildPlugin } from '@extension/hmr';
 import { isDev, isProduction, watchOption } from '@extension/vite-config';
 
 const rootDir = resolve(__dirname);
@@ -55,9 +54,7 @@ export default defineConfig(({ mode }) => {
       libAssetsPlugin({
         outputPath: outDir,
       }) as PluginOption,
-      watchPublicPlugin(),
       makeManifestPlugin({ outDir }),
-      isDev && watchRebuildPlugin({ reload: true, id: 'chrome-extension-hmr' }),
     ],
     publicDir: resolve(rootDir, 'public'),
     build: {

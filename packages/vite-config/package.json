@@ -10,7 +10,6 @@
     "clean": "pnpm clean:node_modules"
   },
   "devDependencies": {
-    "@extension/hmr": "workspace:*",
     "@extension/tsconfig": "workspace:*",
     "@vitejs/plugin-react-swc": "^3.7.2",
     "deepmerge": "^4.3.1"
