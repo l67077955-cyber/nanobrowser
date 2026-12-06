@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nanobrowser side panel visual fixture</title>
+    <link rel="stylesheet" href="../../pages/side-panel/src/components/StepList.css?v=manual-v2-deep-final" />
+    <link rel="stylesheet" href="../../pages/side-panel/src/SidePanel.css?v=manual-v2-deep-final" />
+    <link rel="stylesheet" href="../../pages/side-panel/src/graphite.css?v=manual-v2-deep-final" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+      button,
+      textarea {
+        font: inherit;
+      }
+      .nb-panel {
+        display: flex;
+        height: 100vh;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .nb-sheet {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+      }
+      .nb-col {
+        display: flex;
+        min-height: 100%;
+        flex-direction: column;
+        padding: 44px 12px 12px;
+      }
+      .nb-composer {
+        width: 100%;
+      }
+      .nb-input textarea {
+        width: 100%;
+        min-height: 34px;
+        resize: none;
+        border: 0;
+        background: transparent;
+      }
+      .fixture-tools {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 8px 7px;
+      }
+      .fixture-tools button {
+        border: 0;
+        background: transparent;
+        color: var(--nb-muted);
+      }
+      .header-icon {
+        border: 0;
+        background: transparent;
+      }
+      .fixture-send {
+        margin-left: auto;
+        color: white !important;
+        background: var(--nb-accent) !important;
+      }
+      .fixture-welcome {
+        display: none;
+      }
+      .fixture-running,
+      .fixture-confirm,
+      .fixture-ask,
+      .fixture-error {
+        display: none !important;
+      }
+      body[data-state='welcome'] .nb-stream {
+        display: none;
+      }
+      body[data-state='welcome'] .fixture-welcome {
+        display: flex;
+      }
+      body[data-state='running'] .fixture-idle,
+      body[data-state='confirm'] .fixture-idle,
+      body[data-state='ask'] .fixture-idle {
+        display: none;
+      }
+      body[data-state='running'] .fixture-running,
+      body[data-state='confirm'] .fixture-running,
+      body[data-state='ask'] .fixture-running {
+        display: block !important;
+      }
+      body[data-state='confirm'] .fixture-confirm {
+        display: grid !important;
+      }
+      body[data-state='ask'] .fixture-ask,
+      body[data-state='error'] .fixture-error {
+        display: flex !important;
+      }
+      .fixture-running:not(.open) .nb-dock-body {
+        display: none;
+      }
+      body[data-density='compact'] .nb-sheet {
+        margin: 4px;
+      }
+      body[data-density='compact'] .nb-stream {
+        gap: 12px;
+      }
+      body[data-density='compact'] .nb-turn {
+        gap: 8px;
+      }
+      body[data-density='compact'] .nb-user {
+        padding: 6px 10px;
+      }
+      body[data-density='compact'] .nb-input textarea {
+        min-height: 34px;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="nb-panel">
+      <header class="header floating">
+        <div class="header-lead">
+          <img src="../../chrome-extension/public/icon-128.png" alt="" />
+          <span class="header-title">Research flight options</span>
+        </div>
+        <div class="header-icons">
+          <button class="header-icon" aria-label="New chat">+</button>
+          <button class="header-icon" aria-label="More">•••</button>
+        </div>
+      </header>
+      <section class="nb-sheet">
+        <div class="nb-col">
+          <div class="nb-stream">
+            <article class="nb-turn">
+              <div class="nb-user">Compare direct flights to Tokyo next month.</div>
+              <div class="nb-work open">
+                <button class="nb-work-head">
+                  <span class="nb-work-mark">✓</span>
+                  <span class="nb-work-title">Browsed 4 pages</span>
+                  <span class="nb-work-steps">3 steps</span>
+                </button>
+                <ol class="nb-trail">
+                  <li class="nb-item by-plan">
+                    <div class="nb-line"
+                      ><span class="nb-dot">01</span
+                      ><span class="nb-say"
+                        ><span class="nb-what">Set comparison criteria</span
+                        ><span class="nb-why">Direct routes, duration and fare.</span></span
+                      ></div
+                    >
+                  </li>
+                  <li class="nb-item by-jev">
+                    <div class="nb-line"
+                      ><span class="nb-dot">02</span
+                      ><span class="nb-say"
+                        ><span class="nb-what">Read airline results</span
+                        ><span class="nb-why">Current tab, 24 matching departures.</span></span
+                      ></div
+                    >
+                  </li>
+                </ol>
+              </div>
+              <div class="nb-answer"
+                >The shortest direct option is 13 h 40 m. I found three fares within your date range.</div
+              >
+            </article>
+            <article class="nb-turn fixture-error">
+              <div class="nb-failure" role="alert">
+                <div class="nb-failure-title">The browser stopped responding</div>
+                <p>Reconnect the current tab, then continue from the last completed step.</p>
+                <div class="nb-failure-actions">
+                  <button class="nb-button primary" type="button">Reconnect</button>
+                  <button class="nb-button" type="button">Show details</button>
+                </div>
+              </div>
+            </article>
+          </div>
+          <div class="nb-welcome fixture-welcome">
+            <div class="nb-welcome-hero">
+              <img src="../../chrome-extension/public/icon-128.png" alt="" class="nb-welcome-logo" />
+              <h1>Good morning</h1>
+              <p>What would you like to do in your browser?</p>
+              <div class="nb-welcome-tab">
+                <span>Starts on</span>
+                <b>Tokyo travel guide</b>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="nb-composer">
+        <div class="nb-dock phase-idle open fixture-idle">
+          <div class="nb-dock-head"
+            ><span class="nb-orb"><i></i></span><span class="nb-dock-headline">Ready for the next step</span
+            ><span class="nb-dock-meta">03:42</span></div
+          >
+        </div>
+        <div class="nb-dock phase-reading fixture-running">
+          <div class="nb-dock-head">
+            <span class="nb-orb"><i></i></span>
+            <span class="nb-dock-headline">Reading flight results…</span>
+            <span class="nb-dock-meta">00:18 · step 2</span>
+            <button type="button" class="nb-dock-stop" aria-label="Stop">×</button>
+            <button type="button" class="nb-dock-toggle" aria-label="Collapse">⌃</button>
+          </div>
+          <div class="nb-dock-body">
+            <div class="nb-dock-group">
+              <h4 class="nb-label">UP NEXT</h4>
+              <ol class="nb-dock-plan">
+                <li class="now"><span class="nb-dock-n">1</span><span>Compare direct flight durations</span></li>
+                <li><span class="nb-dock-n">2</span><span>Check baggage and change conditions</span></li>
+              </ol>
+            </div>
+          </div>
+        </div>
+        <div class="nb-confirm fixture-confirm" role="alertdialog">
+          <p>Allow Nanobrowser to submit these travel dates?</p>
+          <button type="button" class="nb-ask-close" aria-label="Close">×</button>
+          <button type="button" class="nb-button">Decline</button>
+          <button type="button" class="nb-button primary">Allow</button>
+        </div>
+        <div class="nb-ask fixture-ask">
+          <div class="nb-ask-head">
+            <p class="nb-ask-question">Which departure date should I use for the comparison?</p>
+            <button type="button" class="nb-ask-close" aria-label="Close">×</button>
+          </div>
+          <div class="nb-ask-fields">
+            <label class="nb-ask-field">
+              <span class="nb-ask-label">Departure date</span>
+              <span class="nb-ask-input"><input value="June 12" readonly /></span>
+            </label>
+          </div>
+          <div class="nb-ask-foot">
+            <button type="button" class="nb-ask-other-toggle">Add details</button>
+            <button type="button" class="nb-button primary">Continue</button>
+          </div>
+        </div>
+        <form class="nb-input">
+          <textarea placeholder="Ask Nanobrowser to do something…"></textarea>
+          <div class="fixture-tools"
+            ><button type="button">＋</button><button type="button">Auto</button
+            ><button class="fixture-send bg-nb-ink" type="button">↑</button></div
+          >
+        </form>
+      </section>
+    </main>
+    <script>
+      const params = new URLSearchParams(location.search);
+      document.body.dataset.state = params.get('state') || 'task';
+      document.body.dataset.density = params.get('density') || 'balanced';
+    </script>
+  </body>
+</html>

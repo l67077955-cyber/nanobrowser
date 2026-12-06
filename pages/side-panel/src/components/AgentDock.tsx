@@ -99,7 +99,7 @@ export default function AgentDock({
   onPick,
   onStop,
 }: AgentDockProps) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const { startedAt, plan, followUps, steps } = useLatestTurn(messages);
   const nextRoutine = useNextRoutine();
   const now = useNow(running);
