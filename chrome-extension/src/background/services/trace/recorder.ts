@@ -112,6 +112,8 @@ export class TraceRecorder {
   private blobs: TraceBlob[] = [];
   /** bodies of this session already written or waiting to be */
   private known = new Set<string>();
+  /** what each message was kept as, with the content and the setting it was kept with */
+  private kept = new WeakMap<BaseMessage, { content: unknown; screenshots: boolean; hash: string }>();
   private starts = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> = Promise.resolve();
@@ -148,6 +150,21 @@ export class TraceRecorder {
       this.known.add(hash);
       this.blobs.push({ hash, value });
     }
+    return hash;
+  }
+
+  /**
+   * The key of a message as it goes to a model. The whole history is sent with every call and only its last
+   * message is new, so what a message was kept as is remembered: one whose content is still the object it was
+   * kept with is not built and hashed again. A message is changed in place only by replacing its content
+   * (`cutMessages`, the sensitive-data filter), and another setting for the screenshots gives another body, so
+   * both are part of what is remembered.
+   */
+  private keepMessage(message: BaseMessage): string {
+    const kept = this.kept.get(message);
+    if (kept && kept.content === message.content && kept.screenshots === this.screenshots) return kept.hash;
+    const hash = this.keep(traceMessage(message, this.screenshots));
+    this.kept.set(message, { content: message.content, screenshots: this.screenshots, hash });
     return hash;
   }
 
@@ -207,6 +224,7 @@ export class TraceRecorder {
       .catch(error => {
         // a body that was not written is written again with the next entry that refers to it
         for (const blob of blobs) this.known.delete(blob.hash);
+        this.kept = new WeakMap();
         logger.warning('Failed to write the debug trace:', error);
       });
     return this.writing;
@@ -236,7 +254,7 @@ export class TraceRecorder {
           model: modelOf(llm, params),
           ...(typeof metadata?.ls_provider === 'string' ? { provider: metadata.ls_provider } : {}),
           params,
-          messages: (messages[0] ?? []).map(message => recorder.keep(traceMessage(message, recorder.screenshots))),
+          messages: (messages[0] ?? []).map(message => recorder.keepMessage(message)),
         });
       },
       handleLLMEnd(output: LLMResult, runId: string) {

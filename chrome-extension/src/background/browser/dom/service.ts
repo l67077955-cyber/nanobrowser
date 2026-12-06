@@ -338,12 +338,19 @@ async function constructFrameTree(
 }
 
 function _getMaxHighlighIndex(result: BuildDomTreeResult, priorMaxHighlightIndex?: number): number {
-  return Math.max(
-    priorMaxHighlightIndex ?? -1,
-    ...Object.values(_getRawDomTreeNodes(result))
-      .filter(node => node.highlightIndex != null)
-      .map(node => node.highlightIndex ?? -1),
-  );
+  let max = priorMaxHighlightIndex ?? -1;
+  const map = result.map;
+  for (const id of Object.keys(map)) {
+    const nodeData = map[id];
+    if (nodeData == null || ('type' in nodeData && nodeData.type === 'TEXT_NODE')) {
+      continue;
+    }
+    const highlightIndex = (nodeData as Exclude<RawDomTreeNode, { type: string }>).highlightIndex;
+    if (highlightIndex != null && highlightIndex > max) {
+      max = highlightIndex;
+    }
+  }
+  return max;
 }
 
 function _getMaxID(result: BuildDomTreeResult, priorMaxId?: number): number {
@@ -390,34 +397,29 @@ function _locateMatchingIframeNode(
   return result;
 }
 
-function _getRawDomTreeNodes(result: BuildDomTreeResult, tagName?: string): Record<string, RawDomElementNode> {
-  const nodes: Record<string, RawDomElementNode> = {};
-  for (const [id, nodeData] of Object.entries(result.map)) {
+function _visibleIFramesFailedLoading(result: BuildDomTreeResult): Record<string, RawDomElementNode> {
+  const iframeNodes: Record<string, RawDomElementNode> = {};
+  const map = result.map;
+  for (const id of Object.keys(map)) {
+    const nodeData = map[id];
     if (nodeData == null || ('type' in nodeData && nodeData.type === 'TEXT_NODE')) {
       continue;
     }
-    const elementData = nodeData as Exclude<RawDomTreeNode, { type: string }>;
-    if (tagName != null && tagName !== elementData.tagName) {
+    const iframeNode = nodeData as Exclude<RawDomTreeNode, { type: string }>;
+    if (iframeNode.tagName !== 'iframe') {
       continue;
     }
-    nodes[id] = elementData;
+    const error = iframeNode.attributes['error'];
+    const height = parseInt(iframeNode.attributes['computedHeight']);
+    const width = parseInt(iframeNode.attributes['computedWidth']);
+    const skipped = iframeNode.attributes['skipped'];
+
+    // Only consider iframes that have errors AND are visible AND not skipped
+    if (error != null && height > 1 && width > 1 && !skipped) {
+      iframeNodes[id] = iframeNode;
+    }
   }
-  return nodes;
-}
-
-function _visibleIFramesFailedLoading(result: BuildDomTreeResult): Record<string, RawDomElementNode> {
-  const iframeNodes = _getRawDomTreeNodes(result, 'iframe');
-  return Object.fromEntries(
-    Object.entries(iframeNodes).filter(([, iframeNode]) => {
-      const error = iframeNode.attributes['error'];
-      const height = parseInt(iframeNode.attributes['computedHeight']);
-      const width = parseInt(iframeNode.attributes['computedWidth']);
-      const skipped = iframeNode.attributes['skipped'];
-
-      // Only consider iframes that have errors AND are visible AND not skipped
-      return error != null && height > 1 && width > 1 && !skipped;
-    }),
-  );
+  return iframeNodes;
 }
 
 /**
@@ -430,16 +432,23 @@ function _constructDomTree(evalPage: BuildDomTreeResult): [DOMElementNode, Map<n
   const jsRootId = evalPage.rootId;
 
   const selectorMap = new Map<number, DOMElementNode>();
-  const nodeMap: Record<string, DOMBaseNode> = {};
+  const nodeMap = new Map<string, DOMBaseNode>();
+  const ids = Object.keys(jsNodeMap);
+  const nodes: (DOMBaseNode | null)[] = new Array(ids.length);
+  const childIds: string[][] = new Array(ids.length);
 
-  // First pass: create all nodes
-  for (const [id, nodeData] of Object.entries(jsNodeMap)) {
-    const [node] = _parse_node(nodeData);
+  // One pass over the page's nodes: build each one, and keep the children it lists for the pass that links them
+  for (let i = 0; i < ids.length; i++) {
+    const nodeData = jsNodeMap[ids[i]];
+    const node = buildNode(nodeData);
+    nodes[i] = node;
+    childIds[i] = childIdsOf(nodeData);
+
     if (node === null) {
       continue;
     }
 
-    nodeMap[id] = node;
+    nodeMap.set(ids[i], node);
 
     // Add to selector map if it has a highlight index
     if (node instanceof DOMElementNode && node.highlightIndex !== undefined && node.highlightIndex !== null) {
@@ -447,26 +456,25 @@ function _constructDomTree(evalPage: BuildDomTreeResult): [DOMElementNode, Map<n
     }
   }
 
-  // Second pass: build the tree structure
-  for (const [id, node] of Object.entries(nodeMap)) {
-    if (node instanceof DOMElementNode) {
-      const nodeData = jsNodeMap[id];
-      const childrenIds = 'children' in nodeData ? nodeData.children : [];
+  // Then link them: a child's parent is the node that lists it
+  for (let i = 0; i < ids.length; i++) {
+    const node = nodes[i];
+    if (node === null || !(node instanceof DOMElementNode)) {
+      continue;
+    }
 
-      for (const childId of childrenIds) {
-        if (!(childId in nodeMap)) {
-          continue;
-        }
-
-        const childNode = nodeMap[childId];
-
-        childNode.parent = node;
-        node.children.push(childNode);
+    for (const childId of childIds[i]) {
+      const childNode = nodeMap.get(childId);
+      if (childNode === undefined) {
+        continue;
       }
+
+      childNode.parent = node;
+      node.children.push(childNode);
     }
   }
 
-  const htmlToDict = nodeMap[jsRootId];
+  const htmlToDict = nodeMap.get(jsRootId);
 
   if (htmlToDict === undefined || !(htmlToDict instanceof DOMElementNode)) {
     throw new Error('Failed to parse HTML to dictionary');
@@ -476,19 +484,16 @@ function _constructDomTree(evalPage: BuildDomTreeResult): [DOMElementNode, Map<n
 }
 
 /**
- * Parse a raw DOM node and return the node object and its children IDs.
- * @param nodeData - The raw DOM node data to parse.
- * @returns A tuple containing the parsed node and an array of child IDs.
+ * The node a raw page node stands for; null when there is none.
  */
-export function _parse_node(nodeData: RawDomTreeNode): [DOMBaseNode | null, string[]] {
+function buildNode(nodeData: RawDomTreeNode): DOMBaseNode | null {
   if (!nodeData) {
-    return [null, []];
+    return null;
   }
 
   // Process text nodes immediately
   if ('type' in nodeData && nodeData.type === 'TEXT_NODE') {
-    const textNode = new DOMTextNode(nodeData.text, nodeData.isVisible, null);
-    return [textNode, []];
+    return new DOMTextNode(nodeData.text, nodeData.isVisible, null);
   }
 
   // At this point, nodeData is RawDomElementNode (not a text node)
@@ -507,7 +512,7 @@ export function _parse_node(nodeData: RawDomTreeNode): [DOMBaseNode | null, stri
     };
   }
 
-  const elementNode = new DOMElementNode({
+  return new DOMElementNode({
     tagName: elementData.tagName,
     xpath: elementData.xpath,
     attributes: elementData.attributes ?? {},
@@ -521,10 +526,23 @@ export function _parse_node(nodeData: RawDomTreeNode): [DOMBaseNode | null, stri
     parent: null,
     viewportInfo: viewportInfo,
   });
+}
 
-  const childrenIds = elementData.children || [];
+/** The ids of the children a raw page node lists: none for a text node, and none when it lists none */
+function childIdsOf(nodeData: RawDomTreeNode): string[] {
+  if (!nodeData || ('type' in nodeData && nodeData.type === 'TEXT_NODE')) {
+    return [];
+  }
+  return (nodeData as Exclude<RawDomTreeNode, { type: string }>).children || [];
+}
 
-  return [elementNode, childrenIds];
+/**
+ * Parse a raw DOM node and return the node object and its children IDs.
+ * @param nodeData - The raw DOM node data to parse.
+ * @returns A tuple containing the parsed node and an array of child IDs.
+ */
+export function _parse_node(nodeData: RawDomTreeNode): [DOMBaseNode | null, string[]] {
+  return [buildNode(nodeData), childIdsOf(nodeData)];
 }
 
 export async function removeHighlights(tabId: number): Promise<void> {

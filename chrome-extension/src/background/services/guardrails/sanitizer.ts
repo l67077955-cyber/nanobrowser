@@ -2,11 +2,62 @@
  * Content sanitizer for removing malicious patterns from untrusted content
  */
 
-import type { SanitizationResult, ThreatType } from './types';
+import type { SanitizationResult, SecurityPattern, ThreatType } from './types';
 import { getPatterns } from './patterns';
 import { createLogger } from '@src/background/log';
 
 const logger = createLogger('SecuritySanitizer');
+
+/** A pattern with its regexes built, and what has to be in the text for it to match at all */
+interface CompiledPattern {
+  type: ThreatType;
+  description: string;
+  replacement: string;
+  literals: string[];
+  /** lastIndex is set back to 0 before every use: the same instance serves every call */
+  probe: RegExp;
+  replace: RegExp;
+}
+
+/** The patterns of each level, built once: building them again for every call was most of what a call cost */
+const compiledPatterns = new Map<boolean, CompiledPattern[]>();
+
+function compile(securityPattern: SecurityPattern): CompiledPattern | null {
+  try {
+    return {
+      type: securityPattern.type,
+      description: securityPattern.description,
+      replacement: securityPattern.replacement || '',
+      literals: (securityPattern.literals ?? []).map(literal => literal.toLowerCase()),
+      probe: new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags),
+      replace: new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags),
+    };
+  } catch (error) {
+    logger.error(`Error processing pattern ${securityPattern.type}:`, error);
+    // a pattern that cannot be built is left out, as it was when it was built for every call
+    return null;
+  }
+}
+
+function patternsFor(strict: boolean): CompiledPattern[] {
+  let compiled = compiledPatterns.get(strict);
+  if (!compiled) {
+    compiled = getPatterns(strict)
+      .map(compile)
+      .filter((pattern): pattern is CompiledPattern => pattern !== null);
+    compiledPatterns.set(strict, compiled);
+  }
+  return compiled;
+}
+
+/** Whether a pattern can match text whose lower case is `lower`: it has to hold one of the literals it needs */
+function mayMatch(pattern: CompiledPattern, lower: string): boolean {
+  if (!pattern.literals.length) return true;
+  for (const literal of pattern.literals) {
+    if (lower.includes(literal)) return true;
+  }
+  return false;
+}
 
 /**
  * Sanitize untrusted content by removing dangerous patterns
@@ -27,32 +78,35 @@ export function sanitizeContent(content: string | undefined, strict: boolean = f
   let sanitized = content.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '');
   const detectedThreats = new Set<ThreatType>();
   let wasModified = false;
-
-  // Get security patterns based on strictness level
-  const patterns = getPatterns(strict);
+  // what the patterns are looked for in; made again whenever a replacement changes the text
+  let lower = sanitized.toLowerCase();
 
   // Apply each pattern
-  for (const securityPattern of patterns) {
+  for (const securityPattern of patternsFor(strict)) {
     try {
-      const originalLength = sanitized.length;
+      if (!mayMatch(securityPattern, lower)) {
+        continue;
+      }
 
-      // Create fresh regex instance to avoid state pollution
-      const regex = new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags);
+      const originalLength = sanitized.length;
+      const before = sanitized;
 
       // Check if pattern matches
-      if (regex.test(sanitized)) {
+      securityPattern.probe.lastIndex = 0;
+      if (securityPattern.probe.test(sanitized)) {
         detectedThreats.add(securityPattern.type);
 
-        // Create another fresh instance for replacement
-        const replacementRegex = new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags);
-
         // Apply replacement
-        sanitized = sanitized.replace(replacementRegex, securityPattern.replacement || '');
+        securityPattern.replace.lastIndex = 0;
+        sanitized = sanitized.replace(securityPattern.replace, securityPattern.replacement);
 
         // Track if content was modified
         if (sanitized.length !== originalLength) {
           wasModified = true;
           logger.debug(`Sanitized ${securityPattern.type}: ${securityPattern.description}`);
+        }
+        if (sanitized !== before) {
+          lower = sanitized.toLowerCase();
         }
       }
     } catch (error) {
@@ -92,14 +146,16 @@ export function detectThreats(content: string, strict: boolean = false): ThreatT
   }
 
   const detectedThreats = new Set<ThreatType>();
-  const patterns = getPatterns(strict);
+  const lower = content.toLowerCase();
 
-  for (const securityPattern of patterns) {
+  for (const securityPattern of patternsFor(strict)) {
     try {
-      // Create fresh regex instance to avoid state pollution
-      const regex = new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags);
+      if (!mayMatch(securityPattern, lower)) {
+        continue;
+      }
 
-      if (regex.test(content)) {
+      securityPattern.probe.lastIndex = 0;
+      if (securityPattern.probe.test(content)) {
         detectedThreats.add(securityPattern.type);
         logger.debug(`Threat detected: ${securityPattern.type} - ${securityPattern.description}`);
       }

@@ -32,6 +32,8 @@ const TRIMMED_NOTE = '[Earlier steps were left out here so the history fits in t
 const TRIM_TO_SHARE = 0.75;
 /** The dropped steps the note lists one by one; older ones are only counted */
 const TRIMMED_STEPS_TOLD = 40;
+const FINDINGS_HEAD = 'Findings cached in those steps:\n';
+const STEPS_HEAD = 'What those steps did, oldest first:\n';
 
 export class MessageManagerSettings {
   maxInputTokens = 128000;
@@ -547,11 +549,16 @@ export default class MessageManager {
       const told = String(messages[start].message.content).slice(TRIMMED_NOTE.length).trim();
       if (told) this.trimmedFindings.push(told);
     }
-    // the note grows with every step dropped: room is kept for it
-    const fits = () => this.history.totalTokens - oldNote + this._countTextTokens(this.trimmedNote()) <= target;
-    let dropped = 0;
-    while (!fits()) {
-      let i = start;
+    // the note grows with every step dropped: room is kept for it. Nothing is taken out of the history while the
+    // steps are tried, so the note's length is all that is needed here (counted as _countTextTokens counts a
+    // string), and one pass takes out what was dropped
+    let total = this.history.totalTokens;
+    const droppedIndexes: number[] = [];
+    let i = start;
+    while (
+      total - oldNote + Math.floor(this.trimmedNoteLength() / this.settings.estimatedCharactersPerToken) >
+      target
+    ) {
       while (i < messages.length - 1 && KEPT_TYPES.has(messages[i].metadata.message_type)) i++;
       if (i >= messages.length - 1) break;
       const first = messages[i].message;
@@ -560,13 +567,18 @@ export default class MessageManager {
         while (i + count < messages.length - 1 && messages[i + count].message instanceof ToolMessage) count++;
       }
       for (let k = 0; k < count; k++) {
-        this.recordDropped(messages[i].message);
-        this.history.removeMessage(i);
+        this.recordDropped(messages[i + k].message);
+        total -= messages[i + k].metadata.tokens;
+        droppedIndexes.push(i + k);
       }
-      dropped += count;
-      this.dropped += count;
+      i += count;
     }
+    const dropped = droppedIndexes.length;
     if (dropped === 0) return 0;
+    const droppedSet = new Set(droppedIndexes);
+    for (const index of droppedIndexes) this.history.totalTokens -= messages[index].metadata.tokens;
+    this.history.messages = messages.filter((_, index) => !droppedSet.has(index));
+    this.dropped += dropped;
     // the note is written once per trim, not per step: until the next trim the history keeps its start
     if (hasNote) this.history.removeMessage(start);
     else this.dropped -= 1; // the note takes a place in front of every later position
@@ -600,15 +612,41 @@ export default class MessageManager {
 
   private trimmedNote(): string {
     const parts = [TRIMMED_NOTE];
-    if (this.trimmedFindings.length) parts.push(`Findings cached in those steps:\n${this.trimmedFindings.join('\n')}`);
+    if (this.trimmedFindings.length) parts.push(`${FINDINGS_HEAD}${this.trimmedFindings.join('\n')}`);
     const steps = this.trimmedSteps.slice(-TRIMMED_STEPS_TOLD);
     const untold = this.trimmedSteps.length - steps.length;
     if (steps.length) {
       parts.push(
-        `What those steps did, oldest first:\n${untold ? `- (${untold} steps before these)\n` : ''}${steps.map(step => `- ${step}`).join('\n')}`,
+        `${STEPS_HEAD}${untold ? `- (${untold} steps before these)\n` : ''}${steps.map(step => `- ${step}`).join('\n')}`,
       );
     }
     return parts.join('\n');
+  }
+
+  /** The length of trimmedNote() without building it: trimToBudget asks for it once per step it tries to drop */
+  private trimmedNoteLength(): number {
+    // the parts, joined by a newline: the note, then what was found, then what was done
+    let length = TRIMMED_NOTE.length;
+    if (this.trimmedFindings.length) {
+      length +=
+        1 +
+        FINDINGS_HEAD.length +
+        this.trimmedFindings.reduce((sum, finding) => sum + finding.length, 0) +
+        this.trimmedFindings.length -
+        1;
+    }
+    const steps = this.trimmedSteps.slice(-TRIMMED_STEPS_TOLD);
+    if (steps.length) {
+      const untold = this.trimmedSteps.length - steps.length;
+      length +=
+        1 +
+        STEPS_HEAD.length +
+        (untold ? `- (${untold} steps before these)\n`.length : 0) +
+        steps.reduce((sum, step) => sum + step.length + 2, 0) +
+        steps.length -
+        1;
+    }
+    return length;
   }
 
   /**

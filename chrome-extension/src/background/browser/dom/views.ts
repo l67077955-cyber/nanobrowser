@@ -36,6 +36,14 @@ const ICON_CLASS_PREFIX = /^(?:anticon|el-icon|icon|fa[srbl]?|mdi|bi|glyphicon|r
 const ICON_CLASS_MODIFIER = /^(?:fw|lg|sm|xs|spin|pulse|[0-9]+x|outlined|filled|o)$/;
 const HINT_CAP = 40;
 
+/**
+ * The page text of a state, by the attributes it was asked for. A state is read once and then asked for its text
+ * twice in a step (the prompt and the side panel), and building it walks the whole tree: the second ask is answered
+ * from here. A state is not changed once it has been handed out (`page.getState` marks what is new before it
+ * returns), so what was built for it stays right; the text goes when the state does.
+ */
+const pageTextOfState = new WeakMap<DOMElementNode, Map<string, string>>();
+
 /** `logo.3f9a2b1c.png` -> `logo`; a segment that looks like a hash or a bare number is noise */
 function srcHint(src: string): string {
   if (!src || src.startsWith('data:')) return '';
@@ -281,11 +289,20 @@ export class DOMElementNode extends DOMBaseNode {
     /**
      * Convert the processed DOM content to HTML.
      */
-    const formattedText: string[] = [];
-
     if (!includeAttributes) {
       includeAttributes = DEFAULT_INCLUDE_ATTRIBUTES;
     }
+
+    const cacheKey = includeAttributes.join('\u0000');
+    let texts = pageTextOfState.get(this);
+    if (!texts) {
+      texts = new Map();
+      pageTextOfState.set(this, texts);
+    }
+    const cached = texts.get(cacheKey);
+    if (cached !== undefined) return cached;
+
+    const formattedText: string[] = [];
 
     const processNode = (node: DOMBaseNode, depth: number): void => {
       let nextDepth = depth;
@@ -418,7 +435,9 @@ export class DOMElementNode extends DOMBaseNode {
     };
 
     processNode(this, 0);
-    return formattedText.join('\n');
+    const text = formattedText.join('\n');
+    texts.set(cacheKey, text);
+    return text;
   }
 
   getFileUploadElement(checkSiblings = true): DOMElementNode | null {

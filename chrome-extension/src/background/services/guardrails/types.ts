@@ -22,6 +22,12 @@ export interface SecurityPattern {
   type: ThreatType;
   description: string;
   replacement?: string; // What to replace the matched pattern with
+  /**
+   * Pieces of text of which the content must hold at least one for the pattern to match: content that holds none
+   * of them is not searched for it. Compared in lower case, so a pattern that needs capitals still passes.
+   * Leave it out for a pattern that can match text with nothing in common.
+   */
+  literals?: string[];
 }
 
 /**
