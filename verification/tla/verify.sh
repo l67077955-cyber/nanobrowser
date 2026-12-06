@@ -2,8 +2,8 @@
 # Model-check the two models in this directory with TLC.
 #
 #   ./verify.sh          the runs that finish in seconds (a couple of minutes)
-#   ./verify.sh full     adds the two two-chat runs that take minutes
-#   ./verify.sh bounds   the two runs that do not finish inside their cap
+#   ./verify.sh full     adds the two two-chat runs (50 s and about 8 min)
+#   ./verify.sh bounds   the two slowest runs; the second does not finish inside its cap
 #
 # Needs a JDK 17 or newer and tla2tools.jar in this directory (or TLA_JAR=/path/to/jar):
 #   curl -L -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
@@ -112,7 +112,7 @@ full() {
 }
 
 bounds() {
-  echo '--- these two do not finish inside their cap; that is the result'
+  echo '--- the two slowest runs: the first finishes inside its cap, the second does not'
   storage s3-lost-2tok NoLostUpdate 900 '{c1, c2, c3}' '{t1, t2}' '{c1, c2, c3}' '{}'
   lifecycle l2-running-e2s1 MaxRunningHeld 900 '{A, B}' 2 1 1
 }

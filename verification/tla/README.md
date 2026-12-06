@@ -6,16 +6,17 @@ for a task to start (`chrome-extension/src/background/index.ts`, `services/insta
 `agent/executor.ts`). Each states the invariants the code relies on but never writes down, and
 `verify.sh` model-checks them with TLC.
 
-The result worth knowing: of the nine invariants stated here, **five are false**, each with a short
-counterexample, and four hold for the bounds that were checked.
+The result worth knowing: of the nine invariants stated here, **six are false**, each with a short
+counterexample; a seventh, `NoLostUpdate`, holds with Web Locks and is false on the fallback path;
+and the other two hold for every bound that was checked.
 
 ## Run it
 
 ```sh
 curl -L -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
 ./verify.sh          # the runs that finish in seconds
-./verify.sh full     # adds the two two-chat runs that take minutes
-./verify.sh bounds   # the two runs that do not finish inside their cap
+./verify.sh full     # adds the two two-chat runs (50 s and about 8 min)
+./verify.sh bounds   # the two slowest runs; the second does not finish inside its cap
 ```
 
 Needs a JDK 17 or newer. `TLA_JAR=/path/to/jar` and `TLC_WORKERS=n` override the defaults. Logs,
@@ -26,41 +27,48 @@ the search there and print a depth and a state count for a graph it never finish
 
 ## What came out
 
-`./verify.sh` on 2026-12-06, `TLC2 Version 2026.12.06.053005 (rev: ee917f6)`, 2 workers. `HOLDS` is
-exhaustive for the bounds in that row and nothing more.
+`./verify.sh full` and `./verify.sh bounds` on 2026-12-06, `TLC2 Version 2026.12.06.053005 (rev: ee917f6)`,
+2 workers. `HOLDS` is exhaustive for the bounds in that row and nothing more.
 
 | run | invariant | verdict | generated / distinct | depth |
 |---|---|---|---|---|
 | s2-lost | `NoLostUpdate` | **HOLDS** | 113,977 / 31,846 | 19 |
 | s2-critical | `CriticalSectionLocked` | **HOLDS** | 113,977 / 31,846 | 19 |
-| s2-resurrect | `NoResurrection` | **VIOLATED** | 17,486 / 6,078 | 11 |
-| s2-coherent | `CacheCoherent` | **VIOLATED** | 4,339 / 1,761 | 9 |
-| s2-nolocks | `NoLostUpdate` | **VIOLATED** | 2,777 / 1,313 | 7 |
+| s2-resurrect | `NoResurrection` | **VIOLATED** | 14,512 / 5,095 | 11 |
+| s2-coherent | `CacheCoherent` | **VIOLATED** | 4,454 / 1,794 | 9 |
+| s2-nolocks | `NoLostUpdate` | **VIOLATED** | 2,603 / 1,248 | 7 |
 | s3-lost | `NoLostUpdate` | **HOLDS** | 58,102 / 13,682 | 16 |
 | s3-critical | `CriticalSectionLocked` | **HOLDS** | 58,102 / 13,682 | 16 |
 | l1-running | `MaxRunningHeld` | **HOLDS** | 83,037 / 18,728 | 19 |
-| l1-loop | `OneLoopPerExecutor` | **VIOLATED** | 62 / 43 | 5 |
-| l1-agent | `OneAgentPerChat` | **VIOLATED** | 49 / 35 | 5 |
-| l1-pages | `NoLeakedPages` | **VIOLATED** | 373 / 207 | 8 |
-| l1-steps | `StepsBounded` | **VIOLATED** | 792 / 414 | 8 |
-| l2-agent | `OneAgentPerChat` | **VIOLATED** | 60 / 42 | 5 |
-| l2-pages | `NoLeakedPages` | **VIOLATED** | 691 / 379 | 7 |
+| l1-loop | `OneLoopPerExecutor` | **VIOLATED** | 36 / 25 | 5 |
+| l1-agent | `OneAgentPerChat` | **VIOLATED** | 27 / 22 | 5 |
+| l1-pages | `NoLeakedPages` | **VIOLATED** | 466 / 250 | 7 |
+| l1-steps | `StepsBounded` | **VIOLATED** | 781 / 406 | 8 |
+| l2-agent | `OneAgentPerChat` | **VIOLATED** | 54 / 40 | 5 |
+| l2-pages | `NoLeakedPages` | **VIOLATED** | 808 / 445 | 7 |
 
-The `full` rows below and the `bounds` rows after them were first produced with another build of the
-same tools (`rev: 66b3f62`); `verify.sh` re-runs them.
+The two `full` rows took 50 s and 7 min 50 s. They were first produced with another build of the same
+tools (`rev: 66b3f62`) and came out identical with this one.
 
 | run | invariant | verdict | generated / distinct | depth |
 |---|---|---|---|---|
 | l2-running-e1s1 | `MaxRunningHeld` | **HOLDS** | 6,342,453 / 921,244 | 25 |
 | l2-running-e1s2 | `MaxRunningHeld` | **HOLDS** | 56,030,725 / 7,751,400 | 29 |
 
-| run | invariant | verdict | where it stopped |
-|---|---|---|---|
-| s3-lost-2tok | `NoLostUpdate` | **UNVERIFIED** | 623k distinct at depth 16 when a 900 s cap hit; one attempt was killed by the OS first |
-| l2-running-e2s1 | `MaxRunningHeld` | **UNVERIFIED** | 10.7M distinct at depth 23 when a 900 s cap hit |
+The two `bounds` runs are the slow ones. `s3-lost-2tok` finishes, in 57 s here; earlier the same day,
+with other work loading the machine, it stopped at 623k distinct states and depth 16 when its 900 s
+cap hit, and one attempt was killed by the OS first. `l2-running-e2s1` does not finish inside its cap,
+so nothing is known about it either way.
 
-A violation's depth can differ by one between runs with `-workers 2`, because the search stops at the
-first counterexample it finds. The verdicts, and the state counts of the runs that hold, do not move.
+| run | invariant | verdict | generated / distinct | depth |
+|---|---|---|---|---|
+| s3-lost-2tok | `NoLostUpdate` | **HOLDS** | 4,683,340 / 959,045 | 23 |
+| l2-running-e2s1 | `MaxRunningHeld` | **UNVERIFIED** (900 s cap) | 75,085,211 / 11,691,267 (incomplete) | 24 (incomplete) |
+
+A violation's depth and state count move between runs with `-workers 2`, because the search stops at the
+first counterexample it finds: an earlier run the same day gave `l1-pages` 373 / 207 at depth 8 and
+`s2-resurrect` 17,486 / 6,078, where this one gives 466 / 250 at depth 7 and 14,512 / 5,095. The
+verdicts and state counts of the runs that complete do not move.
 
 ## The storage lock
 
@@ -71,8 +79,8 @@ take `chrome.storage.onChanged` values as they arrive.
 
 **Holds.** `NoLostUpdate` — a completed update is still in the store unless a whole-value overwrite
 was asked for after it, or was already in flight when it was invoked. `CriticalSectionLocked` — a
-context inside the critical section holds the lock. Both hold for two contexts and two tokens, and
-for three contexts and one token.
+context inside the critical section holds the lock. Both hold for two contexts and two tokens and for
+three contexts with one token; `NoLostUpdate` also holds for three contexts with two tokens.
 
 **`NoResurrection` is false.** A whole-value overwrite does not take the lock, so an update that is
 inside the critical section when the overwrite lands writes back the value it read *before* it. The
@@ -115,9 +123,14 @@ the panel and the prompt show the user.
 ## The bounds, and what is not covered
 
 - **Storage:** `Contexts` 2-3, `Tokens` 1-2, `MaxClears` 1 (whole-value overwrites), `Loops` of the
-  lock queue unbounded but finite. Three contexts with two tokens does not finish.
+  lock queue unbounded but finite. Searched to the end: two contexts with two tokens (all four
+  invariants), three contexts with one token (`NoLostUpdate`, `CriticalSectionLocked`) and three
+  contexts with two tokens (`NoLostUpdate`). Not tried: two contexts with one token,
+  `CriticalSectionLocked` with three contexts and two tokens, more contexts or tokens, and more than
+  one whole-value overwrite.
 - **Lifecycle:** `Tasks` 1-2, `MaxExec` 1-2 executor versions per chat, `MaxSettings` 1, `MaxSteps` 2,
-  two loops per chat. Two chats with two executor versions does not finish.
+  two loops per chat. Two chats with two executor versions does not finish inside a 900 s cap: it was
+  at 11.7 M distinct states and depth 24 with 1.8 M states still queued.
 - **Not modelled at all:** the in-page `buildDomTree` walk, IndexedDB and `chrome.storage` failure and
   quota behaviour, the abort timer in `cancel()`, and anything about the *content* of a step.
 
