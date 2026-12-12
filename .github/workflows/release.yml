@@ -1,0 +1,39 @@
+name: Package Chrome extension
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm zip
+      - run: pnpm -F chrome-extension test
+      - name: Verify and name package
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$GITHUB_REF_NAME" = "v$version"
+          cd dist-zip
+          archive="nanobrowser-v$version.zip"
+          mv extension-*.zip "$archive"
+          unzip -tq "$archive"
+          unzip -p "$archive" manifest.json | jq -e --arg version "$version" '.version == $version and .manifest_version == 3'
+          sha256sum "$archive" > "$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nanobrowser-${{ github.ref_name }}
+          path: dist-zip/nanobrowser-v*.zip*
+          if-no-files-found: error
