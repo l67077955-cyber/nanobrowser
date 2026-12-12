@@ -62,7 +62,7 @@ export default class BrowserContext {
   /** tabs the agent opened itself: it may navigate them; every other web page is the user's */
   private _agentTabIds: Set<number> = new Set();
   /** tabs opened while the agent works, oldest first, until it looks which of them its page opened */
-  private _createdTabs: { tabId: number; opener: number; expires: number; attempts: number }[] = [];
+  private _createdTabs: { tabId: number; opener: number; expires: number; attempts: number; source?: number }[] = [];
 
   constructor(config: Partial<BrowserContextConfig>) {
     this._config = { ...DEFAULT_BROWSER_CONTEXT_CONFIG, ...config };
@@ -70,16 +70,31 @@ export default class BrowserContext {
 
   public stopTrackingTabs(): void {
     globalThis.chrome?.tabs?.onCreated?.removeListener?.(this._onTabCreated);
+    globalThis.chrome?.webNavigation?.onCreatedNavigationTarget?.removeListener(this._onNavigationTarget);
     this._createdTabs = [];
   }
 
   // a window a page opens with window.open is created without its opener, which the browser fills in later:
   // which page opened it is asked once the agent looks
   private _onTabCreated = (tab: chrome.tabs.Tab): void => {
-    if (tab.id === undefined || this._currentTabId === null) return;
-    this._createdTabs.push({ tabId: tab.id, opener: this._currentTabId, expires: Date.now() + 15000, attempts: 0 });
-    if (this._createdTabs.length > 20) this._createdTabs.shift();
+    if (tab.id !== undefined) this._trackTab(tab.id);
   };
+
+  private _onNavigationTarget = ({ tabId, sourceTabId }: { tabId: number; sourceTabId: number }): void => {
+    if (sourceTabId === this._currentTabId) this._trackTab(tabId, sourceTabId);
+  };
+
+  private _trackTab(tabId: number, source?: number): void {
+    const opener = this._currentTabId;
+    if (opener === null) return;
+    const existing = this._createdTabs.find(candidate => candidate.tabId === tabId && candidate.opener === opener);
+    if (existing) {
+      if (source !== undefined) existing.source = source;
+      return;
+    }
+    this._createdTabs.push({ tabId, opener, source, expires: Date.now() + 15000, attempts: 0 });
+    if (this._createdTabs.length > 20) this._createdTabs.shift();
+  }
 
   /**
    * A tab or window the agent's page opened since the agent last looked, which no click of the agent's
@@ -101,11 +116,12 @@ export default class BrowserContext {
       const tab: chrome.tabs.Tab | null = await chrome.tabs.get(tabId).catch(() => null);
       if (generation !== this._generation || this._currentTabId !== openerTabId) return null;
       if (!tab || tab.discarded || isExtensionTab(tab)) continue;
-      if (tab.openerTabId === undefined && ++candidate.attempts < 3 && Date.now() < expires) {
+      const source: number | undefined = tab.openerTabId ?? candidate.source;
+      if (source === undefined && ++candidate.attempts < 3 && Date.now() < expires) {
         if (this._createdTabs.length < 20) this._createdTabs.unshift(candidate);
         continue;
       }
-      if (tab.openerTabId !== openerTabId) continue;
+      if (source !== openerTabId) continue;
       const win = await chrome.windows.get(tab.windowId).catch(() => null);
       const kind = win?.type === 'popup' ? 'popup window' : 'tab';
       await this.adoptOpenedTab(tabId, await this.frontTabId());
@@ -142,7 +158,10 @@ export default class BrowserContext {
   public updateCurrentTabId(tabId: number | null): void {
     // only update tab id, but don't attach it.
     if (tabId === null) this.stopTrackingTabs();
-    else if (this._currentTabId === null) globalThis.chrome?.tabs?.onCreated?.addListener(this._onTabCreated);
+    else if (this._currentTabId === null) {
+      globalThis.chrome?.tabs?.onCreated?.addListener(this._onTabCreated);
+      globalThis.chrome?.webNavigation?.onCreatedNavigationTarget?.addListener(this._onNavigationTarget);
+    }
     this._currentTabId = tabId;
   }
 

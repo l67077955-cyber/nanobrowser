@@ -39,8 +39,15 @@ function fakeBrowser() {
   ];
   const popupWindows = new Set<number>();
   let created: ((tab: Tab) => void) | null = null;
+  let target: ((details: { tabId: number; sourceTabId: number }) => void) | null = null;
   const listeners = { addListener: () => {}, removeListener: () => {} };
   vi.stubGlobal('chrome', {
+    webNavigation: {
+      onCreatedNavigationTarget: {
+        addListener: (listener: NonNullable<typeof target>) => (target = listener),
+        removeListener: () => (target = null),
+      },
+    },
     runtime: { getURL: (path: string) => `chrome-extension://nano/${path}` },
     tabs: {
       query: vi.fn(async ({ windowType }: { windowType?: string }) =>
@@ -76,7 +83,7 @@ function fakeBrowser() {
     created?.({ ...full, openerTabId: undefined });
     return full;
   };
-  return { open };
+  return { open, navigate: (tabId: number, sourceTabId: number) => target?.({ tabId, sourceTabId }) };
 }
 
 let BrowserContext: typeof BrowserContextType;
@@ -85,6 +92,19 @@ beforeAll(async () => {
 });
 
 describe('BrowserContext and the windows pages open', () => {
+  it('follows a cross-window navigation target without an opener but rejects unrelated targets', async () => {
+    const { open, navigate } = fakeBrowser();
+    const context = new BrowserContext({});
+    await context.switchTab(1);
+    open({ id: 2, url: 'https://other.example.com/' });
+    navigate(2, 99);
+    expect(await context.followOpenedTab()).toBeNull();
+    navigate(3, 1);
+    open({ id: 3, url: 'https://shop.example.com/child' });
+    await context.followOpenedTab();
+    expect(context.currentTabId).toBe(3);
+  });
+
   beforeEach(() => {
     vi.unstubAllGlobals();
   });

@@ -8,8 +8,7 @@ window.buildDomTree = (
     startHighlightIndex: 0,
   },
 ) => {
-  const { showHighlightElements, focusHighlightIndex, viewportExpansion, startHighlightIndex, startId, debugMode } =
-    args;
+  const { showHighlightElements, focusHighlightIndex, viewportExpansion, startHighlightIndex, startId } = args;
   // Make sure to do highlight elements always, but we can hide the highlights if needed
   const doHighlightElements = true;
 
@@ -745,8 +744,8 @@ window.buildDomTree = (
 
     // check whether element has event listeners by window.getEventListeners
     try {
-      if (typeof getEventListeners === 'function') {
-        const listeners = getEventListeners(element);
+      if (typeof window.getEventListeners === 'function') {
+        const listeners = window.getEventListeners(element);
         const mouseEvents = ['click', 'mousedown', 'mouseup', 'dblclick'];
         for (const eventType of mouseEvents) {
           if (listeners[eventType] && listeners[eventType].length > 0) {
@@ -1428,7 +1427,8 @@ window.buildDomTree = (
       // What a person sees of its state: the chosen day or tab, the open menu, a greyed-out button, the field
       // with the cursor. Pages often show it only through a class (react-datepicker__day--selected, is-active)
       const stateWords = new Set();
-      const STATE_CLASS = /^(?:is-|has-)?(active|selected|current|checked|open|opened|expanded|highlighted)$|[-_](active|selected|current|checked|open|opened|expanded|highlighted)$/i;
+      const STATE_CLASS =
+        /^(?:is-|has-)?(active|selected|current|checked|open|opened|expanded|highlighted)$|[-_](active|selected|current|checked|open|opened|expanded|highlighted)$/i;
       for (const c of (typeof node.className === 'string' ? node.className : '').split(/\s+/)) {
         const m = STATE_CLASS.exec(c);
         if (m) stateWords.add((m[1] || m[2]).toLowerCase().replace(/^opened$/, 'open'));

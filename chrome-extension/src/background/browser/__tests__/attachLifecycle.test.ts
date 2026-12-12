@@ -115,7 +115,6 @@ describe('Page screenshot', () => {
 
 /** A context with fake pages, to see what attaches and detaches */
 describe('BrowserContext attach lifecycle', () => {
-  const pages: Record<number, { detach: ReturnType<typeof vi.fn>; attach: ReturnType<typeof vi.fn> }> = {};
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal('chrome', {

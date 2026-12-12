@@ -1,11 +1,12 @@
 import { beforeAll, describe, it, expect, vi } from 'vitest';
+import type { fitBounds as fitBoundsFunction } from '../standaloneWindow';
 
 vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => `chrome-extension://id/${path}` } });
 vi.mock('@extension/storage', () => ({ generalSettingsStore: {} }));
 vi.mock('../../log', () => ({ createLogger: () => ({ info: vi.fn(), warning: vi.fn(), error: vi.fn() }) }));
 
 // imported once the mocks above are in place
-let fitBounds: typeof import('../standaloneWindow').fitBounds;
+let fitBounds: typeof fitBoundsFunction;
 beforeAll(async () => {
   ({ fitBounds } = await import('../standaloneWindow'));
 });

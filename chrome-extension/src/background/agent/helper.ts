@@ -1,5 +1,5 @@
 import { type ProviderConfig, type ModelConfig, ProviderTypeEnum } from '@extension/storage';
-import { ChatOpenAI, ChatOpenAICompletions, AzureChatOpenAI } from '@langchain/openai';
+import { ChatOpenAI, ChatOpenAICompletions, AzureChatOpenAI, type OpenAIClient } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { ChatXAI } from '@langchain/xai';
@@ -17,7 +17,10 @@ const adaptiveThinkingMaxTokens = 1024 * 16;
 // Response shape returned by the Llama API (differs from OpenAI's chat completion format)
 type LlamaApiResponse = {
   id?: string;
-  completion_message?: { content?: { text?: string }; stop_reason?: string };
+  completion_message?: {
+    content?: { text?: string };
+    stop_reason?: OpenAIClient.Chat.ChatCompletion.Choice['finish_reason'];
+  };
   metrics?: { metric: string; value: number }[];
 };
 
@@ -25,21 +28,29 @@ type LlamaApiResponse = {
 // Extends ChatOpenAICompletions because, since @langchain/openai 0.6, ChatOpenAI delegates
 // requests to an internal completions client, so overriding completionWithRetry on ChatOpenAI has no effect.
 export class ChatLlama extends ChatOpenAICompletions {
-  constructor(args: any) {
-    super(args);
-  }
-
-  // Override the completionWithRetry method to intercept and transform the response
-  async completionWithRetry(request: any, options?: any): Promise<any> {
+  completionWithRetry(
+    request: OpenAIClient.Chat.ChatCompletionCreateParamsStreaming,
+    options?: OpenAIClient.RequestOptions,
+  ): Promise<AsyncIterable<OpenAIClient.Chat.ChatCompletionChunk>>;
+  completionWithRetry(
+    request: OpenAIClient.Chat.ChatCompletionCreateParamsNonStreaming,
+    options?: OpenAIClient.RequestOptions,
+  ): Promise<OpenAIClient.Chat.ChatCompletion>;
+  async completionWithRetry(
+    request: OpenAIClient.Chat.ChatCompletionCreateParams,
+    options?: OpenAIClient.RequestOptions,
+  ) {
     try {
-      // Make the request using the parent's implementation
-      // Llama API returns its own shape rather than an OpenAI ChatCompletion
-      const response = (await super.completionWithRetry(request, options)) as LlamaApiResponse;
+      if (request.stream) return await super.completionWithRetry(request, options);
+      const response: OpenAIClient.Chat.ChatCompletion & LlamaApiResponse = await super.completionWithRetry(
+        request,
+        options,
+      );
 
       // Check if this is a Llama API response format
       if (response?.completion_message?.content?.text) {
         // Transform Llama API response to OpenAI format
-        const transformedResponse = {
+        const transformedResponse: OpenAIClient.Chat.ChatCompletion = {
           id: response.id || 'llama-response',
           object: 'chat.completion',
           created: Date.now(),
@@ -49,15 +60,17 @@ export class ChatLlama extends ChatOpenAICompletions {
               index: 0,
               message: {
                 role: 'assistant',
+                refusal: null,
                 content: response.completion_message.content.text,
               },
               finish_reason: response.completion_message.stop_reason || 'stop',
+              logprobs: null,
             },
           ],
           usage: {
-            prompt_tokens: response.metrics?.find((m: any) => m.metric === 'num_prompt_tokens')?.value || 0,
-            completion_tokens: response.metrics?.find((m: any) => m.metric === 'num_completion_tokens')?.value || 0,
-            total_tokens: response.metrics?.find((m: any) => m.metric === 'num_total_tokens')?.value || 0,
+            prompt_tokens: response.metrics?.find(entry => entry.metric === 'num_prompt_tokens')?.value || 0,
+            completion_tokens: response.metrics?.find(entry => entry.metric === 'num_completion_tokens')?.value || 0,
+            total_tokens: response.metrics?.find(entry => entry.metric === 'num_total_tokens')?.value || 0,
           },
         };
 
@@ -65,7 +78,7 @@ export class ChatLlama extends ChatOpenAICompletions {
       }
 
       return response;
-    } catch (error: any) {
+    } catch (error) {
       console.error(`[ChatLlama] Error during API call:`, error);
       throw error;
     }
@@ -174,27 +187,6 @@ function toGpt6ReasoningEffort(
 export function isAnthropicAdaptiveThinkingModel(modelName: string): boolean {
   const modelNameWithoutProvider = modelName.startsWith('anthropic/') ? modelName.substring(10) : modelName;
   return /^claude-(opus-4-[78]|(opus|sonnet)-5|fable|mythos)/.test(modelNameWithoutProvider);
-}
-
-// Function to check if a model is an Anthropic Opus model
-function isAnthropicOpusModel(modelName: string): boolean {
-  // Extract the model name without provider prefix if present
-  let modelNameWithoutProvider = modelName;
-  if (modelName.startsWith('anthropic/')) {
-    modelNameWithoutProvider = modelName.substring(10);
-  }
-  return modelNameWithoutProvider.startsWith('claude-opus');
-}
-
-// check if a model is sonnet-4-5 or haiku-4-5
-function isAnthropic4_5Model(modelName: string): boolean {
-  let modelNameWithoutProvider = modelName;
-  if (modelName.startsWith('anthropic/')) {
-    modelNameWithoutProvider = modelName.substring(10);
-  }
-  return (
-    modelNameWithoutProvider.startsWith('claude-sonnet-4-5') || modelNameWithoutProvider.startsWith('claude-haiku-4-5')
-  );
 }
 
 function createOpenAIChatModel(

@@ -293,7 +293,8 @@ export function createChatHistoryStorage(): ChatHistoryStorage {
         prevSessions.map(session => {
           if (session.id !== sessionId) return session;
           if (state === undefined) {
-            const { taskState: _dropped, ...rest } = session;
+            const rest = { ...session };
+            delete rest.taskState;
             return rest;
           }
           return { ...session, taskState: state };
