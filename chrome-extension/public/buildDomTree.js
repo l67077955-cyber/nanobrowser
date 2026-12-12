@@ -707,7 +707,9 @@ window.buildDomTree = (
         element.classList.contains('dropdown-toggle') ||
         element.getAttribute('data-index') ||
         element.getAttribute('data-toggle') === 'dropdown' ||
-        element.getAttribute('aria-haspopup') === 'true')
+        element.getAttribute('aria-haspopup') === 'true' ||
+        element.hasAttribute('aria-expanded') ||
+        element.getAttribute('data-bs-toggle') === 'offcanvas')
     ) {
       return true;
     }
@@ -1021,7 +1023,10 @@ window.buildDomTree = (
       element.hasAttribute('onclick') ||
       element.hasAttribute('role') ||
       element.hasAttribute('tabindex') ||
-      element.hasAttribute('aria-') ||
+      element.hasAttribute('aria-expanded') ||
+      element.hasAttribute('aria-controls') ||
+      element.hasAttribute('aria-label') ||
+      element.hasAttribute('data-bs-toggle') ||
       element.hasAttribute('data-action') ||
       element.getAttribute('contenteditable') === 'true';
 
@@ -1227,7 +1232,7 @@ window.buildDomTree = (
     if (!nodeData.isInteractive) return false; // Not interactive, definitely don't highlight
 
     let shouldHighlight = false;
-    if (!isParentHighlighted) {
+    if (!isParentHighlighted || nodeData.attributes['data-nb-scroll'] || node.hasAttribute('aria-expanded')) {
       // Parent wasn't highlighted, this interactive node can be highlighted.
       shouldHighlight = true;
     } else {
@@ -1460,9 +1465,30 @@ window.buildDomTree = (
         const isMenuContainer = role === 'menu' || role === 'menubar' || role === 'listbox';
 
         if (nodeData.isTopElement || isMenuContainer) {
-          nodeData.isInteractive = isInteractiveElement(node);
+          delete nodeData.attributes['data-nb-scroll'];
+          if (node.localName === 'summary' && node.parentElement?.localName === 'details') {
+            nodeData.attributes['aria-expanded'] = String(node.parentElement.open);
+          }
+          const scrollable =
+            node.localName !== 'body' &&
+            node.clientHeight > 0 &&
+            node.scrollHeight > node.clientHeight + 1 &&
+            /^(auto|scroll|overlay)$/.test(getCachedComputedStyle(node)?.overflowY);
+          if (scrollable) {
+            const offset = Math.round(node.scrollTop);
+            const maximum = node.scrollHeight - node.clientHeight;
+            nodeData.attributes['data-nb-scroll'] = `${offset}/${maximum}`;
+            const panel = node.closest('aside, nav, [role="complementary"], [role="navigation"], [role="dialog"]');
+            const name = node.getAttribute('aria-label') || node.id || node.localName;
+            const parentName =
+              panel && panel !== node ? panel.getAttribute('aria-label') || panel.id || panel.localName : '';
+            const rect = getCachedBoundingRect(node);
+            nodeData.attributes['data-nb-panel'] =
+              `${name}${parentName ? ` in ${parentName}` : ''} (x=${Math.round(rect.left)}, y=${Math.round(rect.top)})`;
+          }
+          nodeData.isInteractive = scrollable || isInteractiveElement(node);
           // Call the dedicated highlighting function
-          nodeWasHighlighted = handleHighlighting(nodeData, node, parentIframe, isParentHighlighted);
+          nodeWasHighlighted = handleHighlighting(nodeData, node, parentIframe, isParentHighlighted) && !scrollable;
         }
       }
     }

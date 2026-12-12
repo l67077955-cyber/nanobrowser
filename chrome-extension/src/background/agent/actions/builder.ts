@@ -831,7 +831,7 @@ export class ActionBuilder {
       this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
       const page = await this.context.browserContext.getCurrentPage();
 
-      if (input.index) {
+      if (input.index != null) {
         const elementNode = await this.observedElement(input.index);
         if (!elementNode) {
           const errorMsg = t('act_errors_elementNotExist', [input.index.toString()]);
@@ -857,7 +857,7 @@ export class ActionBuilder {
       this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
       const page = await this.context.browserContext.getCurrentPage();
 
-      if (input.index) {
+      if (input.index != null) {
         const elementNode = await this.observedElement(input.index);
         if (!elementNode) {
           const errorMsg = t('act_errors_elementNotExist', [input.index.toString()]);
@@ -886,7 +886,7 @@ export class ActionBuilder {
       const intent = input.intent || t('act_scrollToTop_start');
       this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
       const page = await this.context.browserContext.getCurrentPage();
-      if (input.index) {
+      if (input.index != null) {
         const elementNode = await this.observedElement(input.index);
         if (!elementNode) {
           const errorMsg = t('act_errors_elementNotExist', [input.index.toString()]);
@@ -910,7 +910,7 @@ export class ActionBuilder {
       const intent = input.intent || t('act_scrollToBottom_start');
       this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
       const page = await this.context.browserContext.getCurrentPage();
-      if (input.index) {
+      if (input.index != null) {
         const elementNode = await this.observedElement(input.index);
         if (!elementNode) {
           const errorMsg = t('act_errors_elementNotExist', [input.index.toString()]);
@@ -935,7 +935,7 @@ export class ActionBuilder {
       this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
       const page = await this.context.browserContext.getCurrentPage();
 
-      if (input.index) {
+      if (input.index != null) {
         const elementNode = await this.observedElement(input.index);
         if (!elementNode) {
           const errorMsg = t('act_errors_elementNotExist', [input.index.toString()]);
@@ -984,7 +984,7 @@ export class ActionBuilder {
       this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
       const page = await this.context.browserContext.getCurrentPage();
 
-      if (input.index) {
+      if (input.index != null) {
         const elementNode = await this.observedElement(input.index);
         if (!elementNode) {
           const errorMsg = t('act_errors_elementNotExist', [input.index.toString()]);

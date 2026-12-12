@@ -578,7 +578,7 @@ export default class Page {
       throw new Error('Puppeteer is not connected');
     }
 
-    const element = await this.locateElement(elementNode);
+    const element = await this.locateElement(elementNode, false);
     if (!element) {
       throw new Error(`Element: ${elementNode} not found`);
     }
@@ -610,94 +610,21 @@ export default class Page {
       return null;
     }
 
-    // Check if the current element is scrollable
-    const isScrollable = await element.evaluate((el: Element) => {
-      if (!(el instanceof HTMLElement)) return false;
-      const style = window.getComputedStyle(el);
-      const hasVerticalScrollbar = el.scrollHeight > el.clientHeight;
-      const canScrollVertically =
-        style.overflowY === 'scroll' ||
-        style.overflowY === 'auto' ||
-        style.overflow === 'scroll' ||
-        style.overflow === 'auto';
-
-      return hasVerticalScrollbar && canScrollVertically;
-    });
-
-    if (isScrollable) {
-      return element;
-    }
-
-    // Check parent elements
-    let currentElement: ElementHandle<Element> | null = element;
-
-    try {
-      while (currentElement) {
-        // Get the parent element (as an ElementHandle) of the current element
-        const parentHandle = (await currentElement.evaluateHandle(
-          (el: Element) => el.parentElement,
-        )) as ElementHandle<Element> | null;
-
-        const parentElement = parentHandle ? await parentHandle.asElement() : null;
-
-        if (!parentElement) {
-          // Reached the root without finding a scrollable ancestor
-          currentElement = null;
-          break;
-        }
-
-        const parentIsScrollable = await parentElement.evaluate((el: Element) => {
-          if (!(el instanceof HTMLElement)) return false;
-          const style = window.getComputedStyle(el);
-          const hasVerticalScrollbar = el.scrollHeight > el.clientHeight;
-          const canScrollVertically =
-            ['scroll', 'auto'].includes(style.overflowY) || ['scroll', 'auto'].includes(style.overflow);
-
-          return hasVerticalScrollbar && canScrollVertically;
-        });
-
-        if (parentIsScrollable) {
-          // Found a scrollable ancestor – return it (the caller should dispose when finished)
-          return parentElement;
-        }
-
-        // Move up the DOM tree – dispose the previous element handle before continuing
-        if (currentElement !== element) {
-          try {
-            await currentElement.dispose();
-          } catch (disposeErr) {
-            logger.debug('Failed to dispose element handle:', disposeErr);
-          }
-        }
-
-        currentElement = parentElement;
+    const handle = await element.evaluateHandle(start => {
+      let current: Element | null = start;
+      while (current && current !== document.documentElement && current !== document.body) {
+        if (
+          current.clientHeight > 0 &&
+          current.scrollHeight > current.clientHeight &&
+          /^(auto|scroll|overlay)$/.test(getComputedStyle(current).overflowY)
+        )
+          return current;
+        const root = current.getRootNode();
+        current = current.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
       }
-    } catch (error) {
-      // Error accessing parent, break out of loop
-      logger.error('Error finding scrollable parent:', error);
-    }
-
-    // If no scrollable ancestor found, return the document body or documentElement
-    try {
-      const bodyElement = await this._puppeteerPage.$('body');
-      if (bodyElement) {
-        const bodyIsScrollable = await bodyElement.evaluate(el => {
-          if (!(el instanceof HTMLElement)) return false;
-          return el.scrollHeight > el.clientHeight;
-        });
-        if (bodyIsScrollable) {
-          return bodyElement;
-        }
-      }
-
-      // Last resort: return document element for page-level scrolling
-      const documentElement = await this._puppeteerPage.evaluateHandle(() => document.documentElement);
-      const docElement = (await documentElement.asElement()) as ElementHandle<Element> | null;
-      return docElement;
-    } catch (error) {
-      logger.error('Failed to find scrollable element:', error);
       return null;
-    }
+    });
+    return handle.asElement() as ElementHandle<Element> | null;
   }
 
   async getContent(): Promise<string> {
@@ -1040,7 +967,7 @@ export default class Page {
         });
       }, yPercent);
     } else {
-      const element = await this.locateElement(elementNode);
+      const element = await this.locateElement(elementNode, false);
       if (!element) {
         throw new Error(`Element: ${elementNode} not found`);
       }
@@ -1077,7 +1004,7 @@ export default class Page {
         });
       }, y);
     } else {
-      const element = await this.locateElement(elementNode);
+      const element = await this.locateElement(elementNode, false);
       if (!element) {
         throw new Error(`Element: ${elementNode} not found`);
       }
@@ -1105,7 +1032,7 @@ export default class Page {
   async describeScrollTarget(elementNode?: DOMElementNode): Promise<string | null> {
     const page = this._puppeteerPage;
     if (!page || !elementNode) return null;
-    const element = await this.locateElement(elementNode);
+    const element = await this.locateElement(elementNode, false);
     if (!element) return null;
     const box = await element.boundingBox().catch(() => null);
     if (!box) return null;
@@ -1162,7 +1089,7 @@ export default class Page {
       await this._puppeteerPage.evaluate('window.scrollBy(0, -(window.visualViewport?.height || window.innerHeight));');
     } else {
       // Scroll the specific element up by its client height
-      const element = await this.locateElement(elementNode);
+      const element = await this.locateElement(elementNode, false);
       if (!element) {
         throw new Error(`Element: ${elementNode} not found`);
       }
@@ -1189,7 +1116,7 @@ export default class Page {
       await this._puppeteerPage.evaluate('window.scrollBy(0, (window.visualViewport?.height || window.innerHeight));');
     } else {
       // Scroll the specific element down by its client height
-      const element = await this.locateElement(elementNode);
+      const element = await this.locateElement(elementNode, false);
       if (!element) {
         throw new Error(`Element: ${elementNode} not found`);
       }
@@ -1544,7 +1471,7 @@ export default class Page {
     return handle;
   }
 
-  async locateElement(element: DOMElementNode): Promise<ElementHandle | null> {
+  async locateElement(element: DOMElementNode, scrollIntoView = true): Promise<ElementHandle | null> {
     if (!this._puppeteerPage) {
       // throw new Error('Puppeteer page is not connected');
       logger.warning('Puppeteer is not connected');
@@ -1610,7 +1537,7 @@ export default class Page {
       // If element found, check visibility and scroll into view
       if (elementHandle) {
         const isHidden = await elementHandle.isHidden();
-        if (!isHidden) {
+        if (scrollIntoView && !isHidden) {
           await this._scrollIntoViewIfNeeded(elementHandle);
         }
         return elementHandle;

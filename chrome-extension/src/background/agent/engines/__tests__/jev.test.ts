@@ -232,6 +232,31 @@ describe('JevDecisionEngine', () => {
     expect((await engineWith(lowTarget).engine.decide(signupPage(), signal)).decision).toBeNull();
   });
 
+  it.each([
+    ['PANEL_DOWN', '0/900', 'next_page'],
+    ['PANEL_UP', '900/900', 'previous_page'],
+  ])('routes %s to the selected region even at index zero', async (operation, offset, action) => {
+    const state = signupPage();
+    const panel = el('aside', { 'data-nb-panel': 'History', 'data-nb-scroll': offset }, 0);
+    state.selectorMap.set(0, panel);
+    const space = buildActionSpace(state.selectorMap);
+    expect(space.elements[0].operations).toEqual([operation]);
+    expect(space.targets.CLICK?.['0']).toBeUndefined();
+    const { engine } = engineWith({
+      operation: choice(operation, [...OPS, operation]),
+      [`${operation.toLowerCase()}_target`]: choice('0', ['0', 'none']),
+    });
+    expect((await engine.decide(state, signal)).decision?.action).toEqual([
+      { [action]: { intent: expect.any(String), index: 0 } },
+    ]);
+  });
+
+  it('exposes an icon-only collapsed sidebar toggle', () => {
+    const toggle = el('button', { 'aria-controls': 'sidebar', 'aria-expanded': 'false' }, 0);
+    const space = buildActionSpace(new Map([[0, toggle]]));
+    expect(space.elements[0]).toMatchObject({ label: 'sidebar', expanded: 'false', operations: ['CLICK'] });
+  });
+
   it('leaves a scroll it is not sure of to the LLM', async () => {
     const unsure = await engineWith({ operation: choice('SCROLL_DOWN', OPS, 0.6) }).engine.decide(signupPage(), signal);
     expect(unsure.decision).toBeNull();

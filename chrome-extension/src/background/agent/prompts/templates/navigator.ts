@@ -100,6 +100,8 @@ Common action sequences:
 - You are provided with procedural memory summaries that condense previous task history (every N steps). Use these summaries to maintain context about completed actions, current progress, and next steps. The summaries appear in chronological order and contain key information about navigation history, findings, errors encountered, and current state. Refer to these summaries to avoid repeating actions and to ensure consistent progress toward the task goal.
 
 9. Scrolling:
+- For a collapsed sidebar, click its toggle (aria-expanded=false, aria-controls, menu icon or summary) first, then inspect the updated page. Do not click it again once open.
+- data-nb-panel identifies a scroll region; data-nb-scroll is its current/max vertical offset. Pass that region's index (including 0) for all scrolling inside it. Stop at the requested boundary; never substitute a document scroll.
 - Prefer the previous_page, next_page, scroll_to_top and scroll_to_bottom actions.
 - Use scroll_to_percent only when the user asks for an exact position.
 - Use scroll_by for small precise moves inside an open panel (a drawer, popover, dropdown list or dialog), e.g. 300 pixels at a time, when a whole page jump overshoots.
