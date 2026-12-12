@@ -8,6 +8,7 @@ function init() {
     throw new Error('Can not find #app-container');
   }
   const root = createRoot(appContainer);
+  document.documentElement.lang = chrome.i18n.getUILanguage();
   root.render(<SidePanel />);
 }
 

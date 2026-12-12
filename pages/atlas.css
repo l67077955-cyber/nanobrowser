@@ -1,0 +1,100 @@
+html:root {
+  --nb-page: #fafafa;
+  --nb-page-start: #ffffff;
+  --nb-page-mid: #f7f7f7;
+  --nb-tile: rgba(255, 255, 255, 0.94);
+  --nb-tile-2: #f3f3f3;
+  --nb-line: #d9d9d9;
+  --nb-hair: #e7e7e7;
+  --nb-ink: #242424;
+  --nb-ink-2: #585858;
+  --nb-muted: #666666;
+  --nb-track: #ededed;
+  --nb-bubble: #f3f3f3;
+  --nb-accent: #303030;
+  --nb-accent-soft: #ededed;
+  --nb-llm: #505050;
+  --nb-jev: #666666;
+  --nb-plan: #3f3f3f;
+  --nb-good: #4d4d4d;
+  --nb-warning: #646464;
+  --nb-critical: #505050;
+  --nb-focus: #686868;
+  --nb-glow: 0 1px 5px rgba(0, 0, 0, 0.025);
+  --nb-pop: 0 12px 35px -10px rgba(0, 0, 0, 0.27);
+  --nb-paper-shadow: 0 14px 46px -27px rgba(0, 0, 0, 0.23), var(--nb-glow);
+  --nb-settle: cubic-bezier(0.22, 0.68, 0.18, 1);
+  --nb-fast: 240ms var(--nb-settle);
+  --nb-reveal: 360ms var(--nb-settle);
+  --nb-ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --nb-jp: 'Hiragino Sans', 'Yu Gothic', 'Noto Sans CJK JP', sans-serif;
+  --nb-mincho: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', 'Songti SC', SimSun, Georgia, serif;
+  --nb-canvas: linear-gradient(180deg, var(--nb-page-start), var(--nb-page-mid) 42%, #fcfcfc) fixed var(--nb-page);
+  --nb-content: 48rem;
+  --nb-card: 1.8rem;
+  --nb-row: 0.65rem;
+  --nb-field-shadow: 0 2px 8px rgba(0, 0, 0, 0.035);
+  --nb-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+html:lang(ja) {
+  --nb-ui: var(--nb-jp);
+}
+
+@keyframes nb-reveal {
+  from {
+    opacity: 0;
+    translate: 0 0.55rem;
+  }
+}
+
+html :is(.nb-panel, .nb-options) :is(.nb-btn, .nb-button, .header-icon, .nb-input button) {
+  transition:
+    scale var(--nb-fast),
+    color var(--nb-fast),
+    opacity var(--nb-fast),
+    background-color var(--nb-fast),
+    border-color var(--nb-fast);
+}
+
+html :is(.nb-panel, .nb-options) :is(.nb-btn, .nb-button, .header-icon, .nb-input button):enabled:active {
+  scale: 0.96;
+  transition-duration: 80ms;
+}
+
+html .nb-welcome-hero > *,
+html .nb-setup > :last-child,
+html .nb-opt-section:first-child > div > :nth-child(-n + 4) {
+  animation: nb-reveal var(--nb-reveal) backwards;
+}
+
+html :is(.nb-welcome-hero, .nb-opt-section:first-child > div) > :nth-child(2) {
+  animation-delay: 45ms;
+}
+html :is(.nb-welcome-hero, .nb-opt-section:first-child > div) > :nth-child(3) {
+  animation-delay: 90ms;
+}
+html :is(.nb-welcome-hero, .nb-opt-section:first-child > div) > :nth-child(4) {
+  animation-delay: 135ms;
+}
+html .nb-setup > :last-child {
+  animation-delay: 180ms;
+}
+
+@media (max-width: 36rem) {
+  html:root {
+    --nb-card: 1.35rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.nb-panel, .nb-options),
+  :is(.nb-panel, .nb-options) *,
+  :is(.nb-panel, .nb-options) *::before,
+  :is(.nb-panel, .nb-options) *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

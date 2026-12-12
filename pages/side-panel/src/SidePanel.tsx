@@ -39,6 +39,7 @@ import { t } from '@extension/i18n';
 import MessageList, { type Activity } from './components/MessageList';
 import ContextPeek from './components/ModelView';
 import Welcome from './components/Welcome';
+import MotionPanel from './components/MotionPanel';
 import { latestView, withoutPageText } from './components/steps';
 import ChatInput from './components/ChatInput';
 import type { PaletteCommand } from './components/CommandPalette';
@@ -1219,7 +1220,8 @@ const SidePanel = () => {
   const jumpToEnd = () => {
     followRef.current = true;
     setAwayFromEnd(false);
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    messagesEndRef.current?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth' });
   };
 
   const chooseDetailed = (value: boolean) => {
@@ -1502,79 +1504,77 @@ const SidePanel = () => {
               title={t('nav_more_a11y')}>
               <FiMoreHorizontal size={16} />
             </button>
-            {menuOpen && (
-              <div className="nb-menu" role="menu">
-                {/* the header keeps only new chat, pin and this menu; the rest is one click further */}
-                {!showHistory && (
+            <MotionPanel open={menuOpen} menu>
+              {/* the header keeps only new chat, pin and this menu; the rest is one click further */}
+              {!showHistory && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void handleLoadHistory();
+                  }}>
+                  <FiClock aria-hidden="true" />
+                  {t('chat_history_title')}
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!currentSessionId || !messages.length}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setExportSessionId(currentSessionId);
+                }}>
+                <FiDownload aria-hidden="true" />
+                {t('chat_export_menu')}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={showStopButton}
+                onClick={() => {
+                  setMenuOpen(false);
+                  importInputRef.current?.click();
+                }}>
+                <FiUpload aria-hidden="true" />
+                {t('chat_import_menu')}
+              </button>
+              {/* the pinned window lives as long as the page under it, so that page stays put */}
+              {!pinned && <WindowToggleButton sessionId={currentSessionId} menuItem />}
+              <div className="nb-menu-view" role="group" aria-label={t('nav_view')}>
+                <span className="nb-label">{t('nav_view')}</span>
+                <div className="nb-seg">
                   <button
                     type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      void handleLoadHistory();
-                    }}>
-                    <FiClock aria-hidden="true" />
-                    {t('chat_history_title')}
+                    role="menuitemradio"
+                    aria-checked={!detailed}
+                    title={t('nav_view_simple_hint')}
+                    onClick={() => chooseDetailed(false)}>
+                    {t('nav_view_simple')}
                   </button>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!currentSessionId || !messages.length}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setExportSessionId(currentSessionId);
-                  }}>
-                  <FiDownload aria-hidden="true" />
-                  {t('chat_export_menu')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={showStopButton}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    importInputRef.current?.click();
-                  }}>
-                  <FiUpload aria-hidden="true" />
-                  {t('chat_import_menu')}
-                </button>
-                {/* the pinned window lives as long as the page under it, so that page stays put */}
-                {!pinned && <WindowToggleButton sessionId={currentSessionId} menuItem />}
-                <div className="nb-menu-view" role="group" aria-label={t('nav_view')}>
-                  <span className="nb-label">{t('nav_view')}</span>
-                  <div className="nb-seg">
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={!detailed}
-                      title={t('nav_view_simple_hint')}
-                      onClick={() => chooseDetailed(false)}>
-                      {t('nav_view_simple')}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={detailed}
-                      title={t('nav_view_detailed_hint')}
-                      onClick={() => chooseDetailed(true)}>
-                      {t('nav_view_detailed')}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={detailed}
+                    title={t('nav_view_detailed_hint')}
+                    onClick={() => chooseDetailed(true)}>
+                    {t('nav_view_detailed')}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    chrome.runtime.openOptionsPage();
-                  }}>
-                  <FiSettings aria-hidden="true" />
-                  {t('nav_settings_a11y')}
-                  <FiArrowUpRight className="nb-menu-out" aria-hidden="true" />
-                </button>
               </div>
-            )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  chrome.runtime.openOptionsPage();
+                }}>
+                <FiSettings aria-hidden="true" />
+                {t('nav_settings_a11y')}
+                <FiArrowUpRight className="nb-menu-out" aria-hidden="true" />
+              </button>
+            </MotionPanel>
           </div>
         </div>
       </header>
@@ -1614,7 +1614,7 @@ const SidePanel = () => {
 
           {/* Show setup message when no models are configured */}
           {hasConfiguredModels === false && (
-            <div className="nb-col flex flex-1 flex-col justify-center p-5">
+            <div className="nb-setup nb-col flex flex-1 flex-col overflow-y-auto p-5">
               <div className="nb-welcome-hero">
                 <img src="/icon-128.png" alt="" className="nb-welcome-logo" />
                 <h1>{t('welcome_title')}</h1>
@@ -1627,7 +1627,7 @@ const SidePanel = () => {
                   {t('welcome_openSettings')}
                 </button>
               </div>
-              <div className="mt-6 flex gap-4 text-xs text-nb-muted">
+              <div className="mt-5 flex justify-center text-sm text-nb-muted">
                 <a
                   href="https://github.com/nanobrowser/nanobrowser?tab=readme-ov-file#-quick-start"
                   target="_blank"
@@ -1663,6 +1663,7 @@ const SidePanel = () => {
                     <>
                       <MessageList
                         messages={messages}
+                        historical={isHistoricalSession}
                         running={showStopButton}
                         activity={activity}
                         detailed={detailed}

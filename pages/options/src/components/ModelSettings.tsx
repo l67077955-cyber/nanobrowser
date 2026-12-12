@@ -87,7 +87,6 @@ export const ModelSettings = () => {
   >([]);
   // State for model input handling
 
-
   useEffect(() => {
     const loadProviders = async () => {
       try {
@@ -162,19 +161,12 @@ export const ModelSettings = () => {
       const providerId = newlyAddedProviderRef.current;
       const config = providers[providerId];
 
-      // For custom providers, focus on the name input
-      if (config.type === ProviderTypeEnum.CustomOpenAI) {
-        const nameInput = document.getElementById(`${providerId}-name`);
-        if (nameInput) {
-          nameInput.focus();
-        }
-      } else {
-        // For default providers, focus on the API key input
-        const apiKeyInput = document.getElementById(`${providerId}-api-key`);
-        if (apiKeyInput) {
-          apiKeyInput.focus();
-        }
-      }
+      const field = config.type === ProviderTypeEnum.CustomOpenAI ? 'name' : 'api-key';
+      const input = document.getElementById(`${providerId}-${field}`);
+      const target = input ?? document.getElementById(`provider-${providerId}`);
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      input?.focus({ preventScroll: true });
+      target?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'center' });
 
       // Clear the ref after focusing
       newlyAddedProviderRef.current = null;
@@ -915,14 +907,6 @@ export const ModelSettings = () => {
 
     // Set the newly added provider ref
     newlyAddedProviderRef.current = providerId;
-
-    // Scroll to the newly added provider after render
-    setTimeout(() => {
-      const providerElement = document.getElementById(`provider-${providerId}`);
-      if (providerElement) {
-        providerElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 100);
   };
 
   const addBuiltInProvider = (provider: string) => {
@@ -940,14 +924,6 @@ export const ModelSettings = () => {
 
     // Set the newly added provider ref
     newlyAddedProviderRef.current = provider;
-
-    // Scroll to the newly added provider after render
-    setTimeout(() => {
-      const providerElement = document.getElementById(`provider-${provider}`);
-      if (providerElement) {
-        providerElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 100);
   };
 
   // Sort providers to ensure newly added providers appear at the bottom
@@ -1054,14 +1030,6 @@ export const ModelSettings = () => {
 
     setModifiedProviders(prev => new Set(prev).add(providerId));
     newlyAddedProviderRef.current = providerId;
-
-    // Scroll to the newly added provider after render
-    setTimeout(() => {
-      const providerElement = document.getElementById(`provider-${providerId}`);
-      if (providerElement) {
-        providerElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 100);
   };
 
   // Add and remove Azure deployments
@@ -1624,7 +1592,6 @@ export const ModelSettings = () => {
       <CaptchaModelPicker
         providers={Object.fromEntries(Object.entries(providers).filter(([id]) => providersFromStorage.has(id)))}
       />
-
     </section>
   );
 };

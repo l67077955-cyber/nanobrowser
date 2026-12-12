@@ -9,7 +9,7 @@ function init() {
     throw new Error('Can not find #app-container');
   }
   const root = createRoot(appContainer);
-  appContainer.className = 'min-w-[768px]';
+  document.documentElement.lang = chrome.i18n.getUILanguage();
   root.render(<Options />);
 }
 

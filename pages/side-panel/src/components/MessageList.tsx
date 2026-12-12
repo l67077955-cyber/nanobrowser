@@ -35,6 +35,7 @@ import {
   FiZap,
 } from 'react-icons/fi';
 import Markdown from './Markdown';
+import MotionPanel from './MotionPanel';
 import { ViewFacts } from './ModelView';
 import {
   type Entry,
@@ -73,6 +74,7 @@ export interface Activity {
 
 interface MessageListProps {
   messages: Message[];
+  historical: boolean;
   /** a task is under way: the last turn shows what is happening now */
   running: boolean;
   activity: Activity | null;
@@ -156,7 +158,14 @@ const ACTION_ICONS: Record<string, IconType> = {
 
 const pct = (p: number) => `${Math.round(p * 100)}`;
 
-export default memo(function MessageList({ messages, running, activity, detailed, onRetry }: MessageListProps) {
+export default memo(function MessageList({
+  messages,
+  historical,
+  running,
+  activity,
+  detailed,
+  onRetry,
+}: MessageListProps) {
   const [showAll, setShowAll] = useState(false);
   const floors = useConfidenceFloors();
   const turns = useMemo(() => groupTurns(messages), [messages]);
@@ -175,7 +184,7 @@ export default memo(function MessageList({ messages, running, activity, detailed
   const hidden = turns.slice(0, firstShown).reduce((sum, turn) => sum + turn.size, 0);
 
   return (
-    <div className={`nb-stream${detailed ? ' detailed' : ''}`}>
+    <div className={`nb-stream${detailed ? ' detailed' : ''}`} data-history={historical || undefined}>
       {hidden > 0 && (
         <button type="button" className="nb-more" onClick={() => setShowAll(true)}>
           {t('chat_steps_showEarlier', [String(hidden)])}
@@ -350,7 +359,7 @@ function Work({ entries, startedAt, running, failed = false, activity, detailed 
   const status = running ? 'running' : failed ? 'failed' : 'done';
 
   return (
-    <div className={`nb-work${open ? ' open' : ''} ${status}`}>
+    <div className={`nb-work${open ? ' open' : ''} ${status}`} data-manual={chosen !== null || undefined}>
       <div className="nb-work-top">
         <button type="button" className="nb-work-head" aria-expanded={open} onClick={() => setChosen(!open)}>
           <span className="nb-work-mark" aria-hidden>
@@ -377,7 +386,7 @@ function Work({ entries, startedAt, running, failed = false, activity, detailed 
         </button>
         {detailed && stats.steps > 0 && <SummaryChip stats={stats} />}
       </div>
-      {open && (
+      <MotionPanel open={open}>
         <div className="nb-work-body">
           {folded > 0 && (
             <button type="button" className="nb-more" onClick={() => setShowAll(true)}>
@@ -397,7 +406,7 @@ function Work({ entries, startedAt, running, failed = false, activity, detailed 
             {running && <LiveItem activity={activity} since={last?.message.timestamp ?? startedAt} now={now} />}
           </ol>
         </div>
-      )}
+      </MotionPanel>
     </div>
   );
 }

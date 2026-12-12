@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import '@src/Options.css';
 import '@src/graphite.css';
 import { withErrorBoundary, withSuspense } from '@extension/shared';
@@ -31,6 +31,36 @@ const SECTIONS: Record<TabTypes, React.ComponentType> = {
 /** All settings on one sheet; the index on the left jumps to a section and marks the one in view */
 const Options = () => {
   const [current, setCurrent] = useState<TabTypes>('general');
+  const indexRef = useRef<HTMLDivElement>(null);
+  const jumpTimer = useRef<number>();
+
+  useLayoutEffect(() => {
+    const index = indexRef.current;
+    const link = index?.querySelector<HTMLElement>('a[aria-current]');
+    if (!index || !link) return;
+    const align = () => {
+      index.style.setProperty('--mark-x', `${link.offsetLeft}px`);
+      index.style.setProperty('--mark-y', `${link.offsetTop}px`);
+      index.style.setProperty('--mark-width', `${link.offsetWidth}px`);
+      index.style.setProperty('--mark-height', `${link.offsetHeight}px`);
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(index);
+    observer.observe(link);
+    return () => observer.disconnect();
+  }, [current]);
+
+  const jumpTo = (id: TabTypes) => {
+    const section = document.getElementById(id);
+    if (!section) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setCurrent(id);
+    window.clearTimeout(jumpTimer.current);
+    jumpTimer.current = reduced ? undefined : window.setTimeout(() => (jumpTimer.current = undefined), 400);
+    section.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth' });
+    history.replaceState(null, '', `#${id}`);
+  };
 
   useEffect(() => {
     // a link to a section, e.g. options/index.html#models
@@ -45,19 +75,34 @@ const Options = () => {
       for (const section of sections) if (section.getBoundingClientRect().top <= line) inView = section.id;
       if (inView) setCurrent(inView as TabTypes);
     };
+    const release = () => {
+      window.clearTimeout(jumpTimer.current);
+      jumpTimer.current = undefined;
+      update();
+    };
+    const onScroll = () => {
+      if (jumpTimer.current === undefined) return update();
+      window.clearTimeout(jumpTimer.current);
+      jumpTimer.current = window.setTimeout(release, 160);
+    };
     update();
-    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('wheel', release, { passive: true });
+    window.addEventListener('touchmove', release, { passive: true });
     window.addEventListener('resize', update);
     return () => {
-      window.removeEventListener('scroll', update);
+      window.clearTimeout(jumpTimer.current);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('wheel', release);
+      window.removeEventListener('touchmove', release);
       window.removeEventListener('resize', update);
     };
   }, []);
 
   return (
-    <div className="nb-options flex min-h-screen min-w-[768px] bg-nb-page text-left text-nb-ink">
-      <nav className="nb-opt-nav w-48 shrink-0">
-        <div className="sticky top-0">
+    <div className="nb-options flex min-h-screen text-left text-nb-ink">
+      <nav className="nb-opt-nav shrink-0" aria-label={t('options_nav_header')}>
+        <div className="sticky top-0" ref={indexRef}>
           <div className="nb-opt-brand">
             <img src="/icon-128.png" alt="" className="size-[18px]" />
             {t('options_nav_header')}
@@ -69,8 +114,7 @@ const Options = () => {
               aria-current={current === item.id || undefined}
               onClick={e => {
                 e.preventDefault();
-                document.getElementById(item.id)?.scrollIntoView({ behavior: 'smooth' });
-                history.replaceState(null, '', `#${item.id}`);
+                jumpTo(item.id);
               }}>
               <item.icon />
               <span>{item.label}</span>
@@ -80,8 +124,8 @@ const Options = () => {
         </div>
       </nav>
 
-      <main className="flex-1 px-8">
-        <div className="mx-auto min-w-[512px] max-w-screen-lg">
+      <main className="min-w-0 flex-1">
+        <div className="mx-auto">
           {TABS.map(({ id }) => {
             const Section = SECTIONS[id];
             return (

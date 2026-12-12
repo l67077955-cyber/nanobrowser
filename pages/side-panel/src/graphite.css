@@ -1,36 +1,4 @@
-/* Prefix selectors with `html` so this final visual layer wins regardless of stylesheet order. */
-html:root {
-  --nb-page: #fafafa;
-  --nb-page-start: #ffffff;
-  --nb-page-mid: #f7f7f7;
-  --nb-tile: rgba(255, 255, 255, 0.94);
-  --nb-tile-2: #f3f3f3;
-  --nb-line: #d9d9d9;
-  --nb-hair: #e7e7e7;
-  --nb-ink: #242424;
-  --nb-ink-2: #585858;
-  --nb-muted: #666666;
-  --nb-track: #ededed;
-  --nb-bubble: #f3f3f3;
-  --nb-accent: #3e454c;
-  --nb-accent-soft: #ededed;
-  --nb-llm: #505050;
-  --nb-jev: #666666;
-  --nb-plan: #3f3f3f;
-  --nb-good: #4d4d4d;
-  --nb-warning: #646464;
-  --nb-critical: #505050;
-  --nb-focus: #686868;
-  --nb-glow: 0 1px 5px rgba(0, 0, 0, 0.025);
-  --nb-pop: 0 12px 35px -10px rgba(0, 0, 0, 0.27);
-  --nb-paper-shadow: 0 14px 46px -27px rgba(0, 0, 0, 0.23), var(--nb-glow);
-  --nb-settle: cubic-bezier(0.22, 0.68, 0.18, 1);
-  --nb-ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
-  --nb-jp: 'Hiragino Sans', 'Yu Gothic', 'Noto Sans CJK JP', sans-serif;
-  --nb-mincho: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', serif;
-  --nb-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
-  color-scheme: light;
-}
+@import '../../atlas.css';
 
 html .nb-panel .nb-dot,
 html .nb-panel .animate-spin {
@@ -41,17 +9,12 @@ html .nb-panel .nb-orb {
 }
 
 html .nb-panel {
-  background: linear-gradient(180deg, var(--nb-page-start), var(--nb-page-mid) 42%, var(--nb-page)) fixed;
+  background: var(--nb-canvas);
   font-family: var(--nb-ui);
   line-height: 1.55;
 }
-html:lang(ja) .nb-panel {
-  font-family: var(--nb-jp);
-}
-html:lang(ja) .nb-label,
-html:lang(ja) .nb-welcome-hero h1,
-html:lang(ja) .nb-welcome-hero h2 {
-  font-family: var(--nb-mincho);
+html .nb-col {
+  max-width: var(--nb-content);
 }
 html .nb-panel :where(button, a, input, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--nb-focus);
@@ -85,7 +48,7 @@ html .header,
 html .header.floating {
   position: relative;
   min-height: 3rem;
-  padding: 2px 6px 2px 12px;
+  padding: max(2px, env(safe-area-inset-top)) 6px 2px 12px;
   border-bottom: 1px solid var(--nb-hair);
   background: color-mix(in srgb, var(--nb-page) 92%, transparent);
 }
@@ -94,7 +57,7 @@ html .header.floating {
 html .nb-sheet {
   margin: 8px;
   border: 1px solid rgba(255, 255, 255, 0.88);
-  border-radius: 1.8rem;
+  border-radius: var(--nb-card);
   background: var(--nb-tile);
   box-shadow: var(--nb-paper-shadow);
 }
@@ -140,9 +103,9 @@ html .header-icon[aria-pressed='true'] {
 
 /* ---------- the stream ---------- */
 html .nb-stream {
-  gap: 16px;
-  font-size: 12.5px;
-  line-height: 1.45;
+  gap: 1.5rem;
+  font-size: 0.9375rem;
+  line-height: 1.55;
 }
 html .nb-turn {
   gap: 12px;
@@ -155,8 +118,8 @@ html .nb-user {
   background: var(--nb-bubble);
 }
 html .nb-answer {
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: clamp(0.9375rem, 0.85rem + 0.4vw, 1rem);
+  line-height: 1.65;
 }
 html .nb-work-head {
   min-height: 2.75rem;
@@ -200,7 +163,7 @@ html .nb-button {
   border-radius: 0.65rem;
   background: var(--nb-tile);
   color: var(--nb-ink);
-  font-size: 11.5px;
+  font-size: 0.875rem;
   font-weight: 500;
 }
 html .nb-button:hover {
@@ -231,18 +194,23 @@ html .nb-composer {
   background: transparent;
 }
 html .nb-input {
+  transition: border-color var(--nb-fast), box-shadow var(--nb-fast);
   border: 1px solid var(--nb-line) !important;
   border-radius: 1rem;
   background: var(--nb-tile);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.035);
+  box-shadow: var(--nb-field-shadow);
 }
 html .nb-input:focus-within {
   border-color: #777 !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--nb-focus) 24%, transparent);
 }
 html .nb-input textarea {
-  padding: 6px 9px 0;
-  font-size: 12.5px;
+  padding: 9px 12px 0;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+html .nb-panel .nb-input textarea:focus-visible {
+  outline: none;
 }
 html .nb-input svg {
   max-width: 16px;
@@ -344,18 +312,34 @@ html .nb-orb {
   border: 2px solid #fff;
   background: radial-gradient(circle at 34% 30%, #fafafa 0 12%, #a9a9a9 48%, #686868 100%);
   box-shadow: 0 0 0 1px #d6d6d6;
-  animation: nb-graphite-breathe 1.4s ease-in-out infinite;
+  transition: opacity var(--nb-fast), scale var(--nb-fast);
 }
-html .nb-orb i {
-  display: none;
+html .nb-orb::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  animation: nb-graphite-breathe 2s ease-in-out infinite;
+}
+html .nb-dock:is(.phase-waiting, .phase-asking) .nb-orb::after {
+  animation-duration: 3s;
 }
 html .nb-dock.phase-idle .nb-orb {
   opacity: 0.62;
+  scale: 0.85;
+}
+html .nb-dock.phase-idle .nb-orb::after {
   animation: none;
 }
 @keyframes nb-graphite-breathe {
+  0%, 100% {
+    scale: 0.55;
+  }
   50% {
-    opacity: 0.35;
+    scale: 1;
+    opacity: 0.09;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -602,59 +586,126 @@ html .nb-history .tabular-nums {
 
 /* ---------- welcome ---------- */
 html .nb-welcome {
-  justify-content: center;
+  justify-content: safe center;
   gap: 24px;
   padding: 18px 8px;
 }
 html .nb-welcome-hero {
-  padding: 26px 24px 24px;
+  text-align: center;
+  padding: clamp(1.5rem, 6vw, 2.75rem) 1rem;
+  overflow-wrap: anywhere;
+}
+html .nb-setup {
+  justify-content: safe center;
+  max-width: 32rem;
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+html .nb-setup .nb-welcome-hero {
   border: 1px solid rgba(255, 255, 255, 0.9);
-  border-radius: 1.8rem;
+  border-radius: var(--nb-card);
   background: var(--nb-tile);
   box-shadow: var(--nb-paper-shadow);
 }
+html .nb-setup .nb-button {
+  margin-top: 1.6rem;
+  padding-inline: 1.25rem;
+  border-radius: var(--nb-row);
+}
+html .nb-setup a {
+  text-underline-offset: 0.3em;
+  text-decoration: underline var(--nb-line);
+}
 html .nb-welcome-logo {
-  width: 28px;
-  height: 28px;
+  margin-inline: auto;
+  width: 36px;
+  height: 36px;
   filter: grayscale(1);
   opacity: 0.78;
 }
 html .nb-welcome-hero h1,
 html .nb-welcome-hero h2 {
-  max-width: 14ch;
-  margin: 22px 0 6px;
-  font-size: clamp(1.75rem, 1.45rem + 1.4vw, 2.3rem);
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  line-height: 1.12;
+  margin: 1.25rem auto 0.75rem;
+  font-family: var(--nb-mincho);
+  font-size: clamp(2rem, 1.65rem + 1.5vw, 3.35rem);
+  font-weight: 500;
+  text-wrap: balance;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
 }
 html .nb-welcome-hero p {
-  max-width: 31ch;
+  max-width: 35ch;
+  margin-inline: auto;
+  text-wrap: pretty;
   color: var(--nb-ink-2);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 0.9375rem;
+  line-height: 1.65;
 }
 html .nb-welcome-tab {
-  padding: 7px 11px;
-  border-color: var(--nb-line);
-  background: #fff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.035);
+  margin-top: 1.5rem;
+  padding: 0.65rem 0.85rem;
+  background: var(--nb-tile-2);
+  border-color: transparent;
+  font-size: 0.8125rem;
 }
 
-html .nb-turn > *,
-html .nb-item,
-html .nb-dock-body {
-  animation-duration: 240ms;
-  animation-timing-function: var(--nb-settle);
+html .nb-stream:not([data-history]) > .nb-turn:last-child > :last-child,
+html .nb-stream:not([data-history]) > .nb-turn:only-child > .nb-user,
+html .nb-history > li:nth-child(-n + 5) {
+  animation: nb-reveal var(--nb-reveal) backwards;
+}
+html .nb-history > li:nth-child(2) {
+  animation-delay: 35ms;
+}
+html .nb-history > li:nth-child(3) {
+  animation-delay: 70ms;
+}
+html .nb-history > li:is(:nth-child(4), :nth-child(5)) {
+  animation-delay: 105ms;
+}
+html :is(.nb-item.live, .nb-detail, .nb-ask, .nb-confirm, .nb-palette, .nb-modes) {
+  animation: nb-rise var(--nb-fast);
+}
+html .nb-menu {
+  transform-origin: top right;
+  transition: opacity var(--nb-fast), transform var(--nb-fast);
+}
+html .nb-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--nb-fast), opacity var(--nb-fast);
+}
+html .nb-collapse > div {
+  min-height: 0;
+  min-width: 0;
+  overflow: clip;
+}
+html .nb-menu[inert] {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.975);
+  transition-duration: 120ms;
+}
+html .nb-collapse[inert] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+@starting-style {
+  html .nb-menu {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.975);
+  }
+  html .nb-collapse:not(.nb-stream[data-history] *),
+  html .nb-work[data-manual] > .nb-collapse {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+html :is(.nb-menu, .nb-modes, .nb-palette) button,
+html .nb-history > li {
+  transition: background-color var(--nb-fast);
 }
 
 @media (max-width: 36rem) {
   html .nb-sheet {
     margin: 6px;
-    border-radius: 1.35rem;
-  }
-  html .nb-welcome-hero {
-    padding: 22px 20px;
-    border-radius: 1.35rem;
   }
 }

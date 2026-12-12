@@ -1,32 +1,18 @@
-/* The side panel's graphite skin (pages/side-panel/src/graphite.css) over Options.css: a grey frame, white
-   sheets with hairlines, small radii, one teal accent, monospace for small facts. Keep the tokens in sync
-   with the panel's. Selectors are prefixed with `html` so they win over the base sheet whatever order they load in. */
-html:root {
-  --nb-page: #f4f4f5;
-  --nb-tile: #ffffff;
-  --nb-tile-2: #f4f4f5;
-  --nb-line: #dcdce0;
-  --nb-hair: #e7e7ea;
-  --nb-ink: #18181b;
-  --nb-ink-2: #3f3f46;
-  --nb-muted: #67676f;
-  --nb-track: #e9e9ec;
-  --nb-accent: #0d9488;
-  --nb-accent-soft: #dff3f0;
-  /* settings have no model colours to tell apart: the accent stands in for them */
-  --nb-llm: #0d9488;
-  --nb-jev: #0d9488;
-  --nb-plan: #7c5cc4;
-  --nb-good: #16a34a;
-  --nb-warning: #c98a1a;
-  --nb-critical: #dc4438;
-  --nb-glow: none;
-  --nb-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
-  color-scheme: light;
-}
+@import '../../atlas.css';
 
 html .nb-options {
-  font-size: 13px;
+  background: var(--nb-canvas);
+  font: 1rem/1.55 var(--nb-ui);
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(2rem, env(safe-area-inset-bottom));
+  gap: clamp(1.5rem, 4vw, 4rem);
+  justify-content: center;
+}
+html .nb-options main {
+  max-width: var(--nb-content);
+}
+html .nb-options :where(button, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--nb-focus);
+  outline-offset: 2px;
 }
 /* 100vw counts the scrollbar, which made the sheet scroll sideways */
 html #app-container {
@@ -39,7 +25,8 @@ html .nb-options input[type='number'] {
   font-family: var(--nb-mono);
 }
 html .nb-label {
-  font-size: 10px;
+  font-size: 0.75rem;
+  margin-bottom: 0.625rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--nb-muted);
@@ -61,32 +48,40 @@ html ::-webkit-scrollbar-thumb:hover {
   background: var(--nb-muted);
 }
 
-/* ---------- the index: a grey column, the section in view on a white pill ---------- */
 html .nb-opt-nav {
-  padding: 0 6px;
-  border-right: 1px solid var(--nb-line);
-  border-radius: 0;
-  background: var(--nb-track);
+  width: clamp(12rem, 20vw, 14rem);
+}
+html .nb-opt-nav > div {
+  padding-block: 2rem;
+  max-height: 100dvh;
+  overflow: auto;
 }
 html .nb-opt-brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
-  padding: 0 6px;
-  color: var(--nb-ink-2);
-  font-size: 12.5px;
-  font-weight: 600;
+  padding: 0 0.75rem 1.25rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--nb-hair);
+  font: 500 1.5rem/1.3 var(--nb-mincho);
+}
+html .nb-opt-brand img {
+  width: 1.5rem;
+  height: 1.5rem;
+  filter: grayscale(1);
 }
 html .nb-opt-nav a {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
-  margin-bottom: 1px;
-  padding: 0 8px;
+  min-height: 2.75rem;
+  margin-block: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--nb-row);
   color: var(--nb-ink-2);
-  font-size: 12.5px;
+  font-size: 0.9375rem;
+  transition: background-color var(--nb-fast), color var(--nb-fast);
   text-decoration: none;
 }
 html .nb-opt-nav a > svg {
@@ -110,9 +105,21 @@ html .nb-opt-nav a:focus-visible {
   outline-offset: -2px;
 }
 html .nb-opt-nav a[aria-current='true'] {
-  background: var(--nb-tile);
+  background: var(--nb-tile-2);
   color: var(--nb-ink);
-  box-shadow: 0 0 0 1px var(--nb-hair);
+  font-weight: 600;
+}
+html .nb-opt-nav > div::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: 0.6rem auto auto 0;
+  width: 3px;
+  height: calc(var(--mark-height) - 1.2rem);
+  border-radius: 2px;
+  background: var(--nb-ink);
+  transform: translate(var(--mark-x), var(--mark-y));
+  transition: transform var(--nb-fast);
 }
 html .nb-opt-nav a[aria-current='true'] > svg {
   color: var(--nb-accent);
@@ -121,7 +128,7 @@ html .nb-opt-nav a[aria-current='true'] > svg {
 /* ---------- sections: one long sheet, a hairline between sections ---------- */
 html .nb-opt-section {
   scroll-margin-top: 16px;
-  padding: 22px 0 28px;
+  padding: 2rem 0;
   border-bottom: 1px solid var(--nb-hair);
   border-radius: 0;
 }
@@ -130,40 +137,55 @@ html .nb-opt-section:last-child {
   min-height: 80vh;
 }
 html .nb-options h2 {
-  font-size: 14px !important;
-  font-weight: 600;
+  font: 500 clamp(1.4rem, 1.2rem + 0.5vw, 1.75rem) / 1.3 var(--nb-mincho);
   letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+html .nb-opt-section > div > h2 {
+  font-size: clamp(2rem, 1.9rem + 1.5vw, 3.35rem);
 }
 html .nb-options h3 {
   font-weight: 600;
 }
 
 /* cards: white sheets on the grey ground, framed by a hairline */
-html .nb-options .bg-nb-tile {
-  border-color: var(--nb-hair);
-  border-radius: 8px;
+html .nb-options .rounded-xl.bg-nb-tile {
+  border-color: rgba(255, 255, 255, 0.9);
+  border-radius: var(--nb-card);
+  box-shadow: var(--nb-paper-shadow);
 }
 html .nb-row {
-  min-height: 40px !important;
+  min-height: 3.35rem;
+  padding: 1rem clamp(1rem, 3vw, 1.5rem);
+  gap: 1rem;
+}
+html .nb-row label {
+  font-size: 0.9375rem;
+  flex-wrap: wrap;
+}
+html .nb-row p {
+  margin-top: 0.25rem;
+  font-size: 0.84375rem;
+  line-height: 1.55;
 }
 html .nb-row + .nb-row::before {
-  left: 0;
+  inset-inline: 1.25rem;
   background: var(--nb-hair);
 }
 
-/* fields and buttons: hairline frames, teal on focus */
 html .nb-options input:not([type='range']):not([type='checkbox']),
 html .nb-options select,
 html .nb-options textarea {
   border-color: var(--nb-line);
   background: var(--nb-tile);
+  transition: border-color var(--nb-fast), box-shadow var(--nb-fast);
 }
 html .nb-options input:focus,
 html .nb-options select:focus,
 html .nb-options textarea:focus {
-  border-color: var(--nb-accent);
+  border-color: var(--nb-focus);
   outline: none;
-  box-shadow: 0 0 0 3px var(--nb-accent-soft);
+  box-shadow: 0 0 0 2px var(--nb-accent-soft);
 }
 html .nb-options button:not([role='switch']):not([role='option']).bg-nb-llm,
 html .nb-options button.bg-nb-ink {
@@ -171,17 +193,18 @@ html .nb-options button.bg-nb-ink {
   color: #fff;
 }
 
-/* the switch: a round track, teal when on */
 html .nb-options [role='switch'] {
+  transition: background-color var(--nb-fast), box-shadow var(--nb-fast);
   /* the off track needs 3:1 against the card to be seen at all */
-  border: 1px solid #8b8b94;
+  box-shadow: inset 0 0 0 1px #888;
   background: var(--nb-track);
 }
 html .nb-options [role='switch'][aria-checked='true'] {
-  border-color: var(--nb-accent);
+  box-shadow: none;
   background: var(--nb-accent);
 }
 html .nb-options [role='switch'] > span {
+  transition: transform var(--nb-fast);
   background: var(--nb-tile);
   box-shadow: 0 1px 2px rgba(24, 24, 27, 0.2);
 }
@@ -190,57 +213,48 @@ html .nb-options input[type='range'] {
 }
 
 /* ---------- one size per kind of control, so rows and controls side by side line up ---------- */
-/* buttons: 28px, whatever size the call site asked for */
 html .nb-options .nb-btn {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 6px;
-  font-size: 12.5px;
-  line-height: 1;
+  min-height: 2.75rem;
+  height: auto;
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--nb-row);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  white-space: normal;
 }
-/* a button next to a field takes the field's height */
-html .nb-options input + .nb-btn,
-html .nb-options textarea + .nb-btn {
-  height: 30px;
-}
-/* single-line fields and selects: 30px */
 html .nb-options select,
 html .nb-options input:not([type='range']):not([type='checkbox']):not([type='radio']):not(.sr-only) {
-  height: 30px;
+  height: 2.75rem;
+  min-width: 0;
+  max-width: 100%;
   padding-top: 0;
   padding-bottom: 0;
-  border-radius: 6px;
-  font-size: 12.5px;
+  border-radius: var(--nb-row);
+  font-size: 0.9375rem;
 }
 html .nb-options textarea {
-  border-radius: 6px;
-  font-size: 12.5px;
-}
-/* one type scale: 14px card titles, 13px row titles; the general page's own sizes are the reference */
-html .nb-options h2.text-base {
-  font-size: 14px !important;
+  border-radius: var(--nb-row);
+  font-size: 0.9375rem;
 }
 html .nb-options h3.text-base,
 html .nb-options label.text-base {
-  font-size: 13px;
+  font-size: 0.9375rem;
 }
 
-/* ---------- one grid: every section's cards share the general page's 672px column and 16px inset ---------- */
-html .nb-opt-section > section {
-  max-width: 42rem;
+html .nb-opt-section > :is(section, div) {
+  max-width: var(--nb-content);
   margin-inline: auto;
 }
 html .nb-opt-section > section > .rounded-xl.p-6 {
-  padding: 16px;
-  border-color: var(--nb-line);
+  padding: clamp(1rem, 3vw, 2rem);
 }
 
 /* the other sections' text at the general page's size */
 html .nb-opt-section > section .text-sm {
-  font-size: 12.5px;
+  font-size: 0.9375rem;
 }
 html .nb-opt-section > section .text-xs {
-  font-size: 11px;
+  font-size: 0.8125rem;
 }
 
 /* one label column: every field in the models section starts at the same x */
@@ -251,4 +265,79 @@ html .nb-opt-section > section label.w-24 {
 }
 html .nb-opt-section > section .ml-20 {
   margin-left: 6rem;
+}
+
+@media (max-width: 52rem) {
+  html .nb-options {
+    display: block;
+  }
+  html .nb-options main {
+    margin-inline: auto;
+  }
+  html .nb-opt-nav {
+    width: 100%;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--nb-page);
+    border-bottom: 1px solid var(--nb-hair);
+  }
+  html .nb-opt-nav > div {
+    display: flex;
+    padding: max(0.25rem, env(safe-area-inset-top)) 0 0.25rem;
+    overflow-x: auto;
+  }
+  html .nb-opt-nav a {
+    flex: 1 0 auto;
+    justify-content: center;
+    margin: 0;
+  }
+  html .nb-opt-nav > div::after {
+    inset: calc(var(--mark-height) - 2px) auto auto 0.65rem;
+    width: calc(var(--mark-width) - 1.3rem);
+    height: 2px;
+  }
+  html .nb-opt-brand,
+  html .nb-opt-nav small {
+    display: none;
+  }
+  html .nb-opt-section {
+    scroll-margin-top: calc(4rem + env(safe-area-inset-top));
+    padding: 1.25rem 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 36rem) {
+  html .nb-opt-nav > div {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  html .nb-opt-nav a {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 0.375rem;
+    padding: 0.5rem 0.125rem;
+    font-size: 0.75rem;
+    line-height: 1.25;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  html .nb-opt-section {
+    scroll-margin-top: calc(5rem + env(safe-area-inset-top));
+  }
+  html .nb-opt-section .flex:has(> label:is(.w-20, .w-24)),
+  html .nb-opt-section .flex.space-x-2 {
+    flex-wrap: wrap;
+    row-gap: 0.5rem;
+  }
+  html .nb-opt-section > section label:is(.w-20, .w-24) {
+    width: 100%;
+  }
+  html .nb-opt-section > section .ml-20 {
+    margin-left: 0;
+  }
+  html .nb-opt-section .flex > :is(div, input, select, textarea) {
+    min-width: 0;
+  }
 }

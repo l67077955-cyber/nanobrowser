@@ -3,6 +3,7 @@ import { Actors, type Message, type ScheduledTask, scheduleStore } from '@extens
 import { useEffect, useMemo, useState } from 'react';
 import { FiArrowUpRight, FiChevronDown, FiClock, FiCornerDownRight, FiPlay, FiX } from 'react-icons/fi';
 import { type Activity, liveText } from './MessageList';
+import MotionPanel from './MotionPanel';
 import { formatWhen } from './RoutineList';
 import { formatDuration, hostOf, planLines } from './steps';
 
@@ -125,9 +126,7 @@ export default function AgentDock({
   return (
     <section className={`nb-dock phase-${phase}${open ? ' open' : ''}`} aria-live="polite">
       <div className="nb-dock-head">
-        <span className="nb-orb" aria-hidden>
-          <i />
-        </span>
+        <span className="nb-orb" aria-hidden />
         <span className={`nb-dock-headline${running ? ' nb-shimmer' : ''}`} title={page || undefined}>
           {headline}
           {running && '…'}
@@ -169,7 +168,7 @@ export default function AgentDock({
           </span>
         </div>
       )}
-      {open && hasBody && (
+      <MotionPanel open={open && hasBody}>
         <div className="nb-dock-body">
           {showPlan && (
             <div className="nb-dock-group">
@@ -218,7 +217,7 @@ export default function AgentDock({
             </div>
           )}
         </div>
-      )}
+      </MotionPanel>
     </section>
   );
 }
