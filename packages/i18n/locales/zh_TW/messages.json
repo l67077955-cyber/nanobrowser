@@ -1440,17 +1440,16 @@
     "message": "What is remembered"
   },
   "options_memory_count": {
-    "message": "$COUNT$ of $MAX$",
+    "message": "共 $COUNT$ 條記憶",
     "placeholders": {
       "count": {
         "content": "$1",
         "example": "12"
-      },
-      "max": {
-        "content": "$2",
-        "example": "50"
       }
     }
+  },
+  "options_memory_more": {
+    "message": "顯示更多"
   },
   "options_memory_placeholder": {
     "message": "Type or paste anything about yourself: a sentence, notes, a resume. The Planner model picks out what to remember."
@@ -1489,7 +1488,7 @@
     "message": "How it works"
   },
   "options_memory_howItWorks": {
-    "message": "你寫的內容、你附加的檔案，以及每個任務做了什麼（去過的網站和結果）都會被讀取，找出值得記住的事。網頁文字本身不會被儲存。\n你在這裡新增的文字不會原樣儲存：Planner 模型會從中挑出長期有用的事實。\n密碼、金鑰和卡號永遠不會被儲存。登入時，代理依賴瀏覽器中儲存的密碼。\n記憶滿了時，新的記憶會取代最不實用的一條。開啟快速模式時，由 Jev 做這個選擇。\n記憶儲存在這台裝置上，並在每個任務中傳送給你的模型供應商。"
+    "message": "你寫的內容、你附加的檔案，以及每個任務做了什麼（去過的網站和結果）都會被讀取，找出值得記住的事。網頁文字本身不會被儲存。\n你在這裡新增的文字不會原樣儲存：Planner 模型會從中挑出長期有用的事實。\n密碼、金鑰和卡號永遠不會被儲存。登入時，代理依賴瀏覽器中儲存的密碼。\n記憶條目不限數量。每次任務優先選用相關或近期更新的記憶。\n記憶儲存在這台裝置上，並在每個任務中傳送給你的模型供應商。"
   },
   "chat_memory_updated": {
     "message": "Memory updated: $ITEMS$",

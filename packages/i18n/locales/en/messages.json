@@ -1497,17 +1497,16 @@
     "message": "What is remembered"
   },
   "options_memory_count": {
-    "message": "$COUNT$ of $MAX$",
+    "message": "$COUNT$ memories",
     "placeholders": {
       "count": {
         "content": "$1",
         "example": "12"
-      },
-      "max": {
-        "content": "$2",
-        "example": "50"
       }
     }
+  },
+  "options_memory_more": {
+    "message": "Show more"
   },
   "options_memory_placeholder": {
     "message": "Type or paste anything about yourself: a sentence, notes, a resume. The Planner model picks out what to remember."
@@ -1546,7 +1545,7 @@
     "message": "How it works"
   },
   "options_memory_howItWorks": {
-    "message": "What you write, the files you attach, and what each task did (the sites it went to and its result) are read for things worth keeping. Page text itself is not stored.\nText you add here is not stored as it is: the Planner model picks the lasting facts out of it.\nPasswords, keys and card numbers are never stored. To sign in, the agent relies on the passwords saved in your browser.\nWhen memory is full, a new memory replaces the least useful one. With Fast mode on, Jev makes that choice.\nMemories are stored on this device and sent to your model providers with each task."
+    "message": "What you write, the files you attach, and what each task did (the sites it went to and its result) are read for things worth keeping. Page text itself is not stored.\nText you add here is not stored as it is: the Planner model picks the lasting facts out of it.\nPasswords, keys and card numbers are never stored. To sign in, the agent relies on the passwords saved in your browser.\nThere is no entry limit. Relevant and recent memories are prioritized for each task.\nMemories are stored on this device and sent to your model providers with each task."
   },
   "chat_remote_task": {
     "message": "Remote agent: $TASK$",

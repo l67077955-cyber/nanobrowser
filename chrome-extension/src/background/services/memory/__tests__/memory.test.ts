@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { MemoryEntry } from '@extension/storage';
 
-const store = vi.hoisted(() => ({ entries: [] as MemoryEntry[], max: 3 }));
+const store = vi.hoisted(() => ({ entries: [] as MemoryEntry[] }));
 
 vi.mock('@extension/storage', async () => {
   const { looksSecret } = (await vi.importActual('../../../../../../packages/storage/lib/memory/secrets')) as {
@@ -11,9 +11,6 @@ vi.mock('@extension/storage', async () => {
   let nextId = 100;
   return {
     looksSecret,
-    get MAX_MEMORIES() {
-      return store.max;
-    },
     memoryStore: {
       getAll: async () => [...store.entries],
       add: async (content: string) => {
@@ -71,7 +68,6 @@ function jev(picks: Record<string, string>) {
 
 beforeEach(() => {
   store.entries = [];
-  store.max = 3;
 });
 
 describe('parseCandidates', () => {
@@ -119,28 +115,22 @@ describe('formatMemoryContext', () => {
 describe('curation', () => {
   const memories = [entry('a', 'lives in Berlin'), entry('b', 'prefers dark mode')];
 
-  it('numbers the memories and asks which to delete only when full', () => {
-    const open = buildCurationRequest('speaks German', memories, false);
+  it('numbers memories without offering eviction', () => {
+    const open = buildCurationRequest('speaks German', memories);
     expect(open.state.current_memories).toEqual(['1# lives in Berlin', '2# prefers dark mode']);
     expect(Object.keys(open.questions.decision.criteria)).toEqual(['add', 'skip', 'replace_1', 'replace_2']);
-    expect(open.questions.evict).toBeUndefined();
-
-    const full = buildCurationRequest('speaks German', memories, true);
-    expect(Object.keys(full.questions.evict!.criteria)).toEqual(['1', '2', 'none']);
+    expect(Object.keys(open.questions)).toEqual(['decision']);
   });
 
   it('maps choices back to memory ids', () => {
-    expect(interpretCuration({ decision: 'add' }, memories, false)).toEqual({ action: 'add' });
-    expect(interpretCuration({ decision: 'replace_2' }, memories, false)).toEqual({ action: 'replace', id: 'b' });
-    expect(interpretCuration({ decision: 'add', evict: '1' }, memories, true)).toEqual({ action: 'add', evictId: 'a' });
+    expect(interpretCuration({ decision: 'add' }, memories)).toEqual({ action: 'add' });
+    expect(interpretCuration({ decision: 'replace_2' }, memories)).toEqual({ action: 'replace', id: 'b' });
   });
 
-  it('changes nothing when full and nothing is given up, or on an answer that was not offered', () => {
-    expect(interpretCuration({ decision: 'add', evict: 'none' }, memories, true)).toEqual({ action: 'skip' });
-    expect(interpretCuration({ decision: 'add', evict: '7' }, memories, true)).toEqual({ action: 'skip' });
-    expect(interpretCuration({ decision: 'replace_9' }, memories, false)).toEqual({ action: 'skip' });
-    expect(interpretCuration({ decision: 'sure!' }, memories, false)).toEqual({ action: 'skip' });
-    expect(interpretCuration({}, memories, false)).toEqual({ action: 'skip' });
+  it('changes nothing on an answer that was not offered', () => {
+    expect(interpretCuration({ decision: 'replace_9' }, memories)).toEqual({ action: 'skip' });
+    expect(interpretCuration({ decision: 'sure!' }, memories)).toEqual({ action: 'skip' });
+    expect(interpretCuration({}, memories)).toEqual({ action: 'skip' });
   });
 });
 
@@ -171,28 +161,30 @@ describe('rememberFromMessages', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('lets Jev pick the memory that makes room when full', async () => {
-    store.entries = [entry('a', 'one'), entry('b', 'two'), entry('c', 'three')];
-    const { model } = llm('{"memories": ["The user speaks German."]}');
+  it('retains a thousand entries and bounds both model requests', async () => {
+    const original = Array.from({ length: 1000 }, (_, index) => entry(String(index), `fact ${index}`, index));
+    store.entries = [...original];
+    const { model, invoke } = llm('{"memories": ["The user speaks German.", "fact 0"]}');
+    const fetchImpl = jev({ decision: 'add' });
     const change = await rememberFromMessages(['ich spreche Deutsch'], {
       llm: model,
       jevApiKey: 'sk-or-test',
-      fetchImpl: jev({ decision: 'add', evict: '2' }),
+      fetchImpl,
     });
-    expect(change).toEqual({ added: ['The user speaks German.'], updated: [], removed: ['two'], asked: false });
-    expect(store.entries.map(e => e.content)).toEqual(['one', 'three', 'The user speaks German.']);
+    expect(change.added).toEqual(['The user speaks German.']);
+    expect(change.removed).toEqual([]);
+    expect(store.entries.slice(0, 1000)).toEqual(original);
+    expect(store.entries).toHaveLength(1001);
+    expect(extractorInput(invoke).stored_memories.length).toBeLessThanOrEqual(32);
+    const body = JSON.parse(String(vi.mocked(fetchImpl).mock.calls[0][1]?.body));
+    expect(body.state.current_memories.length).toBeLessThanOrEqual(32);
+    expect(body.questions.evict).toBeUndefined();
   });
 
-  it('keeps everything when full and Jev deletes nothing', async () => {
-    store.entries = [entry('a', 'one'), entry('b', 'two'), entry('c', 'three')];
-    const { model } = llm('{"memories": ["The user speaks German."]}');
-    const change = await rememberFromMessages(['ich spreche Deutsch'], {
-      llm: model,
-      jevApiKey: 'sk-or-test',
-      fetchImpl: jev({ decision: 'add', evict: 'none' }),
-    });
-    expect(change.added).toEqual([]);
-    expect(store.entries.map(e => e.content)).toEqual(['one', 'two', 'three']);
+  it('recalls older relevant facts even behind an oversized entry', () => {
+    const memories = Array.from({ length: 100 }, (_, index) => entry(String(index), 'unrelated '.repeat(10), index));
+    memories.push(entry('long', '京都'.repeat(2000), 200), entry('old', '京都的住宿偏好', 0));
+    expect(formatMemoryContext(memories, '京都')).toContain('京都的住宿偏好');
   });
 
   it('rewrites the memory the new fact corrects', async () => {

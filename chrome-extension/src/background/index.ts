@@ -1045,7 +1045,7 @@ async function setupExecutor(
 
   instance.memoryLLM = plannerLLM ?? navigatorLLM;
   const memoryContext = [
-    generalSettings.memoryEnabled ? formatMemoryContext(await memoryStore.getAll()) : '',
+    generalSettings.memoryEnabled ? formatMemoryContext(await memoryStore.getAll(), task) : '',
     memoryInstructions(generalSettings.memoryEnabled, generalSettings.memoryAutoExtract),
     actionModeInstructions(generalSettings.actionMode),
   ]

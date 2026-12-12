@@ -1440,17 +1440,16 @@
     "message": "What is remembered"
   },
   "options_memory_count": {
-    "message": "$COUNT$ of $MAX$",
+    "message": "$COUNT$ memórias",
     "placeholders": {
       "count": {
         "content": "$1",
         "example": "12"
-      },
-      "max": {
-        "content": "$2",
-        "example": "50"
       }
     }
+  },
+  "options_memory_more": {
+    "message": "Mostrar mais"
   },
   "options_memory_placeholder": {
     "message": "Type or paste anything about yourself: a sentence, notes, a resume. The Planner model picks out what to remember."
@@ -1489,7 +1488,7 @@
     "message": "How it works"
   },
   "options_memory_howItWorks": {
-    "message": "O que você escreve, os arquivos que anexa e o que cada tarefa fez (os sites visitados e o resultado) são lidos em busca do que vale a pena guardar. O texto das páginas em si não é armazenado.\nO texto que você adiciona aqui não é guardado como está: o modelo Planner extrai os fatos duradouros.\nSenhas, chaves e números de cartão nunca são armazenados. Para entrar, o agente usa as senhas salvas no seu navegador.\nQuando a memória está cheia, uma nova memória substitui a menos útil. Com o Modo rápido ligado, o Jev faz essa escolha.\nAs memórias ficam neste dispositivo e são enviadas aos seus provedores de modelo a cada tarefa."
+    "message": "O que você escreve, os arquivos que anexa e o que cada tarefa fez (os sites visitados e o resultado) são lidos em busca do que vale a pena guardar. O texto das páginas em si não é armazenado.\nO texto que você adiciona aqui não é guardado como está: o modelo Planner extrai os fatos duradouros.\nSenhas, chaves e números de cartão nunca são armazenados. Para entrar, o agente usa as senhas salvas no seu navegador.\nNão há limite de entradas. Cada tarefa prioriza memórias relevantes e recentes.\nAs memórias ficam neste dispositivo e são enviadas aos seus provedores de modelo a cada tarefa."
   },
   "chat_memory_updated": {
     "message": "Memory updated: $ITEMS$",

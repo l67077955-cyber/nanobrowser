@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { generalSettingsStore, memoryStore, MAX_MEMORIES, type MemoryEntry } from '@extension/storage';
+import { generalSettingsStore, memoryStore, type MemoryEntry } from '@extension/storage';
 import { Button } from '@extension/ui';
 import { t } from '@extension/i18n';
 
@@ -7,10 +7,13 @@ const TOGGLE_LABEL = `peer h-[22px] w-[38px] rounded-full bg-nb-track after:abso
 const INPUT = `flex-1 rounded-md border border-nb-line bg-nb-tile-2 px-3 py-2 text-sm text-nb-ink focus:border-nb-llm focus:outline-none`;
 const QUIET_BUTTON = `border border-nb-line bg-nb-tile-2 px-2 py-1 text-xs text-nb-ink-2 shadow-none hover:bg-nb-tile hover:text-nb-ink`;
 
+const PAGE_SIZE = 40;
+
 export const MemorySettings = () => {
   const [enabled, setEnabled] = useState(true);
   const [autoExtract, setAutoExtract] = useState(true);
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [notice, setNotice] = useState('');
@@ -113,7 +116,7 @@ export const MemorySettings = () => {
           <h2 className={`text-base font-semibold tracking-tight text-nb-ink`}>
             {t('options_memory_list_header')}{' '}
             <span className="ml-1 text-sm font-normal text-nb-muted">
-              {t('options_memory_count', [String(memories.length), String(MAX_MEMORIES)])}
+              {t('options_memory_count', [String(memories.length)])}
             </span>
           </h2>
           {memories.length > 0 && (
@@ -149,7 +152,7 @@ export const MemorySettings = () => {
 
         {memories.length > 0 ? (
           <ul className="space-y-2">
-            {memories.map(memory => (
+            {memories.slice(0, visibleCount).map(memory => (
               <li
                 key={memory.id}
                 className={`flex items-center justify-between gap-2 rounded-md border border-nb-hair bg-nb-tile-2 p-2`}>
@@ -191,6 +194,13 @@ export const MemorySettings = () => {
                 )}
               </li>
             ))}
+            {visibleCount < memories.length && (
+              <li>
+                <Button className={QUIET_BUTTON} onClick={() => setVisibleCount(count => count + PAGE_SIZE)}>
+                  {t('options_memory_more')}
+                </Button>
+              </li>
+            )}
           </ul>
         ) : (
           <p className={`text-center text-sm text-nb-muted`}>{t('options_memory_empty')}</p>

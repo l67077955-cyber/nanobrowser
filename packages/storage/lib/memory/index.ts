@@ -16,9 +16,6 @@ interface MemoryState {
   entries: MemoryEntry[];
 }
 
-/** Once this many are stored, a new memory has to replace an old one */
-export const MAX_MEMORIES = 50;
-
 const storage = createStorage<MemoryState>(
   'user-memories',
   { entries: [] },
