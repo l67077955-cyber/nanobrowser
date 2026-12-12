@@ -75,6 +75,15 @@ describe('Page.attachPuppeteer', () => {
     expect(puppeteer.connect).toHaveBeenCalledWith(expect.objectContaining({ protocolTimeout: 30_000 }));
   });
 
+  it('gives the page focus, so keys sent to a tab behind the user’s reach it', async () => {
+    const browser = { pages: async () => [fakePuppeteerPage()], disconnect: vi.fn(async () => {}) };
+    puppeteer.connect.mockResolvedValueOnce(browser);
+    await new Page(1, 'https://a.example.com/', 't').attachPuppeteer();
+    expect(chrome.debugger.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, 'Emulation.setFocusEmulationEnabled', {
+      enabled: true,
+    });
+  });
+
   it('drops its puppeteer refs even when disconnect throws', async () => {
     const browser = {
       pages: async () => [fakePuppeteerPage()],

@@ -1,7 +1,11 @@
 import { ActionResult, type AgentContext } from '@src/background/agent/types';
+import { cropScreenshot, type CaptureBox } from '../capture';
 import { t } from '@extension/i18n';
 import {
   clickElementActionSchema,
+  clickAtActionSchema,
+  captureRegionActionSchema,
+  dragActionSchema,
   doneActionSchema,
   askUserActionSchema,
   goBackActionSchema,
@@ -13,6 +17,7 @@ import {
   switchTabActionSchema,
   type ActionSchema,
   sendKeysActionSchema,
+  answerDialogActionSchema,
   scrollToTextActionSchema,
   readPageActionSchema,
   cacheContentActionSchema,
@@ -483,6 +488,112 @@ export class ActionBuilder {
     );
     actions.push(clickElement);
 
+    const clickAt = new Action(
+      async (input: z.infer<typeof clickAtActionSchema.schema>) => {
+        const coords = `(${input.x.toFixed(3)}, ${input.y.toFixed(3)})`;
+        const intent = input.intent || `Click at viewport ${coords}`;
+        this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
+
+        const page = await this.context.browserContext.getCurrentPage();
+        try {
+          const initialTabIds = await this.context.browserContext.getAllTabIds();
+          const userTabId = await this.context.browserContext.frontTabId();
+          const outcome = await page.clickAt(input.x, input.y);
+          if (outcome === 'unknown') {
+            const msg = `Click at ${coords} was not acknowledged. Its outcome is unknown. Inspect the page before deciding whether to retry.`;
+            this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, msg);
+            return new ActionResult({ error: msg, includeInMemory: true, pending: true });
+          }
+          let msg = `Clicked at ${coords}`;
+          const newTabId = await this.context.browserContext.findOpenedTab(initialTabIds, page.tabId);
+          if (newTabId) {
+            msg += ` - ${t('act_click_newTabOpened')}`;
+            await this.context.browserContext.adoptOpenedTab(newTabId, userTabId);
+            try {
+              const newPage = await this.context.browserContext.switchTab(newTabId);
+              const newUrl = (await chrome.tabs.get(newTabId).catch(() => null))?.url || newPage.url();
+              if (newUrl) msg += ` (${newUrl})`;
+            } catch (switchError) {
+              const reason = switchError instanceof Error ? switchError.message : String(switchError);
+              logger.warning(`Could not attach the tab the click opened: ${reason}`);
+              msg += ` - new tab opened but could not be attached: ${reason}`;
+            }
+          }
+          const notices = await page.takeNotices();
+          if (notices) msg += ` - ${pageShowed(notices)}`;
+          this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, msg);
+          return new ActionResult({ extractedContent: msg, includeInMemory: true });
+        } catch (error) {
+          const errMsg = error instanceof Error ? error.message : String(error);
+          this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, errMsg);
+          return new ActionResult({ error: errMsg, includeInMemory: false });
+        }
+      },
+      clickAtActionSchema,
+      false,
+    );
+    actions.push(clickAt);
+
+    if (this.context.sendCapture && this.context.options.useVision) {
+      actions.push(
+        new Action(
+          async (box: CaptureBox) => {
+            const frame = this.context.observedScreenshot;
+            const send = this.context.sendCapture;
+            try {
+              if (!this.context.captureRequested?.()) throw new Error('A screenshot must be requested by the user.');
+              if (!frame || !send)
+                throw new Error('No viewport screenshot available. Bring the tab to the front and observe it again.');
+              if (box.right <= box.left || box.bottom <= box.top) throw new Error('Invalid screenshot region');
+              if (
+                this.context.options.actionMode === 'manual' &&
+                !(await this.context.requestConfirmation(Actors.NAVIGATOR, 'Download this screenshot as PNG?'))
+              ) {
+                throw new Error('Screenshot declined');
+              }
+              const { dataUrl, width, height } = await cropScreenshot(frame, box);
+              const filename = `nanobrowser-${Date.now()}.png`;
+              send(dataUrl, filename);
+              const msg = `Requested PNG download: ${filename} (${width} × ${height}).`;
+              this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, msg);
+              return new ActionResult({ extractedContent: msg, includeInMemory: true });
+            } catch (error) {
+              const msg = error instanceof Error ? error.message : String(error);
+              this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, msg);
+              return new ActionResult({ error: msg, includeInMemory: true });
+            }
+          },
+          captureRegionActionSchema,
+          false,
+        ),
+      );
+    }
+
+    const drag = new Action(
+      async (input: z.infer<typeof dragActionSchema.schema>) => {
+        const span = `(${input.from_x.toFixed(3)}, ${input.from_y.toFixed(3)}) -> (${input.to_x.toFixed(3)}, ${input.to_y.toFixed(3)})`;
+        const intent = input.intent || `Drag ${span}`;
+        this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
+
+        const page = await this.context.browserContext.getCurrentPage();
+        try {
+          await page.dragAt(input.from_x, input.from_y, input.to_x, input.to_y);
+          let msg = `Dragged ${span}`;
+          const notices = await page.takeNotices();
+          if (notices) msg += ` - ${pageShowed(notices)}`;
+          this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, msg);
+          return new ActionResult({ extractedContent: msg, includeInMemory: true });
+        } catch (error) {
+          const errMsg = error instanceof Error ? error.message : String(error);
+          this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, errMsg);
+          return new ActionResult({ error: errMsg, includeInMemory: false });
+        }
+      },
+      dragActionSchema,
+      false,
+    );
+    actions.push(drag);
+
     const inputText = new Action(
       async (input: z.infer<typeof inputTextActionSchema.schema>) => {
         const intent = input.intent || t('act_inputText_start', [input.index.toString()]);
@@ -680,7 +791,17 @@ export class ActionBuilder {
       this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, intent);
       const page = await this.context.browserContext.getCurrentPage();
       // the first part is read after scrolling the page through, so that what loads on scroll is in it too
-      const { title, url, text } = await page.getPageText(!input.offset);
+      let read: Awaited<ReturnType<typeof page.getPageText>>;
+      try {
+        read = await page.getPageText(!input.offset);
+      } catch (error) {
+        // a page that did not answer was taken for the wrong tab, and the agent went looking in others
+        const reason = error instanceof Error ? error.message : String(error);
+        const msg = `Could not read the page text: ${reason}. This is still the same tab (${page.tabId}) with the same page; do not switch tabs because of this. Look at it again next step, or scroll to the part you need.`;
+        this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, msg);
+        return new ActionResult({ error: msg, includeInMemory: true });
+      }
+      const { title, url, text } = read;
       const start = Math.min(input.offset ?? 0, text.length);
       const end = Math.min(start + READ_PAGE_CHARS, text.length);
       if (end <= start) {
@@ -944,6 +1065,30 @@ export class ActionBuilder {
       });
     }, sendKeysActionSchema);
     actions.push(sendKeys);
+
+    // the browser's own confirm and prompt boxes, which no click or key reaches
+    const answerDialog = new Action(async (input: z.infer<typeof answerDialogActionSchema.schema>) => {
+      const answer = input.accept ? 'Accept' : 'Dismiss';
+      this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, input.intent || `${answer} the page's box`);
+      const page = await this.context.browserContext.getCurrentPage();
+      let answered: Awaited<ReturnType<typeof page.answerDialog>>;
+      try {
+        answered = await page.answerDialog(input.accept, input.text);
+      } catch (error) {
+        const msg = `Could not answer the box: ${error instanceof Error ? error.message : String(error)}`;
+        this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, msg);
+        return new ActionResult({ error: msg, includeInMemory: true });
+      }
+      if (!answered) {
+        const msg = 'No confirm or prompt box is open on this page; it may have been answered already.';
+        this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, msg);
+        return new ActionResult({ error: msg, includeInMemory: true });
+      }
+      const msg = `${input.accept ? 'Accepted' : 'Dismissed'} the ${answered.type} box "${answered.message}"${input.accept && input.text ? ` with "${input.text}"` : ''}`;
+      this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, msg);
+      return new ActionResult({ extractedContent: msg, includeInMemory: true });
+    }, answerDialogActionSchema);
+    actions.push(answerDialog);
 
     // Get all options from a native dropdown
     const getDropdownOptions = new Action(

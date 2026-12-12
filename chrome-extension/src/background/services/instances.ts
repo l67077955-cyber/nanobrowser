@@ -92,10 +92,15 @@ export function showIn(port: chrome.runtime.Port, instance: Instance): void {
   panels.set(port, instance.taskId);
 }
 
+export function dropInstance(instance: Instance): void {
+  instance.browserContext.stopTrackingTabs();
+  if (instances.get(instance.taskId) === instance) instances.delete(instance.taskId);
+}
+
 /** Drops ended agents nothing shows, oldest first, past the few kept for a follow-up */
 export function pruneInstances(): void {
   const idle = [...instances.values()].filter(instance => !instance.active && !instance.viewer);
-  for (const instance of idle.slice(0, Math.max(0, idle.length - MAX_IDLE))) instances.delete(instance.taskId);
+  for (const instance of idle.slice(0, Math.max(0, idle.length - MAX_IDLE))) dropInstance(instance);
 }
 
 /** The windows the other running agents work in */

@@ -503,6 +503,13 @@ const SidePanel = () => {
         if (message && message.type === EventType.EXECUTION) {
           if (attachQueueRef.current) attachQueueRef.current.push(message);
           else handleTaskState(message);
+        } else if (message?.type === 'capture_png' && message.dataUrl?.startsWith('data:image/png;base64,')) {
+          const link = document.createElement('a');
+          link.href = message.dataUrl;
+          link.download = message.filename;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
         } else if (message && message.type === 'ask_captcha') {
           setAskCaptchas(prev => ({ ...prev, [Number(message.field)]: message.image ?? null }));
         } else if (message && message.type === 'task_attached') {

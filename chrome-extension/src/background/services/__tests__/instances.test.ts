@@ -46,6 +46,7 @@ function fakeContext(): BrowserContext {
       current = tabId;
     },
     adoptOpenedTab: vi.fn(async () => {}),
+    stopTrackingTabs: vi.fn(),
   } as unknown as BrowserContext;
 }
 
@@ -161,6 +162,8 @@ describe('panels and agents', () => {
     const running = agent('running');
     const idle = Array.from({ length: mod.MAX_IDLE + 3 }, (_, i) => agent(`idle-${i}`, { active: false }));
     mod.pruneInstances();
+    expect(idle[0].browserContext.stopTrackingTabs).toHaveBeenCalledOnce();
+    expect(idle[3].browserContext.stopTrackingTabs).not.toHaveBeenCalled();
     expect(mod.instances.has('shown')).toBe(true);
     expect(mod.instances.has(running.taskId)).toBe(true);
     expect(idle.filter(each => mod.instances.has(each.taskId)).map(each => each.taskId)).toEqual(

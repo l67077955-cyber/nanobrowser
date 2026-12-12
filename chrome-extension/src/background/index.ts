@@ -38,6 +38,7 @@ import { exportChat, importChat, readChatFile } from './services/export';
 import type { ExportFormat } from './services/export/formats';
 import {
   type Instance,
+  dropInstance,
   instances,
   MAX_RUNNING,
   newInstance,
@@ -612,7 +613,7 @@ async function startRemoteTask(task: string): Promise<string> {
     await placeInstance(instance);
     executor = await setupExecutor(instance, task, null, { trigger: 'bridge' });
   } catch (error) {
-    instances.delete(taskId);
+    dropInstance(instance);
     throw error;
   }
   instance.executor = executor;
@@ -699,7 +700,7 @@ async function startRemoteTask(task: string): Promise<string> {
       instance.run = null;
       instance.active = false;
       instance.waitingFor = null;
-      if (!instance.viewer) instances.delete(taskId);
+      if (!instance.viewer) dropInstance(instance);
       remoteControl.sendTaskEnd(end);
     });
   instance.run = run;
@@ -766,7 +767,7 @@ async function runScheduledTask(entry: ScheduledTask): Promise<ScheduledRunEnd |
     end.result = error instanceof Error ? error.message : String(error);
   } finally {
     instance.active = false;
-    instances.delete(taskId);
+    dropInstance(instance);
     await executor?.cleanup();
     if (instance.windowId !== null) await chrome.windows.remove(instance.windowId).catch(() => {});
   }
@@ -1073,6 +1074,13 @@ async function setupExecutor(
   }
 
   const executor = new Executor(task, taskId, browserContext, navigatorLLM, {
+    sendCapture:
+      instance.source === 'panel'
+        ? (dataUrl, filename) => {
+            if (!instance.viewer) throw new Error('Open this task in the side panel to download a screenshot.');
+            instance.viewer.postMessage({ type: 'capture_png', dataUrl, filename });
+          }
+        : undefined,
     trace: trace ?? undefined,
     plannerLLM: plannerLLM ?? navigatorLLM,
     captchaLLM,

@@ -58,6 +58,9 @@ export function redact(value: unknown, seen = new WeakSet<object>()): unknown {
   return out;
 }
 
+const omittedImage = (base64: string) =>
+  `image of ${Math.round((base64.length * 3) / 4 / 1024)} KB left out of the trace`;
+
 /** The parts of a message's content, with screenshots left out unless they are wanted */
 function traceContent(content: unknown, screenshots: boolean): unknown {
   if (!Array.isArray(content) || screenshots) return content;
@@ -67,9 +70,29 @@ function traceContent(content: unknown, screenshots: boolean): unknown {
     const url = typeof image === 'string' ? image : (image?.url ?? '');
     return {
       type: 'image_url',
-      omitted: `image of ${Math.round((url.length * 3) / 4 / 1024)} KB left out of the trace`,
+      omitted: omittedImage(url),
     };
   });
+}
+
+/** A Jev HTTP request body, with screenshots in `state` or `assets` left out unless they are wanted */
+function traceHttpBody(body: unknown, screenshots: boolean): unknown {
+  if (screenshots || !body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const out = { ...(body as Record<string, unknown>) };
+  if (Array.isArray(out.state)) {
+    out.state = traceContent(out.state, false);
+  }
+  if (out.assets && typeof out.assets === 'object' && !Array.isArray(out.assets)) {
+    out.assets = Object.fromEntries(
+      Object.entries(out.assets as Record<string, unknown>).map(([key, asset]) => {
+        if (!asset || typeof asset !== 'object') return [key, asset];
+        const { data_base64, ...rest } = asset as Record<string, unknown>;
+        if (typeof data_base64 !== 'string') return [key, asset];
+        return [key, { ...rest, omitted: omittedImage(data_base64) }];
+      }),
+    );
+  }
+  return out;
 }
 
 /** A message as the provider got it or sent it, every field that says something included */
@@ -301,7 +324,7 @@ export class TraceRecorder {
     let request: string | undefined;
     if (typeof init?.body === 'string') {
       try {
-        request = this.keep(redact(JSON.parse(init.body)));
+        request = this.keep(traceHttpBody(redact(JSON.parse(init.body)), this.screenshots));
       } catch {
         request = this.keep(init.body);
       }

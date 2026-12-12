@@ -24,6 +24,29 @@ export async function getActiveBrowserTab(): Promise<chrome.tabs.Tab | undefined
   return tabs.find(tab => tab.windowId === lastFocused?.id) ?? tabs[0];
 }
 
+/** Nanobrowser's own pages, such as its side panel in a window of its own */
+function isExtensionTab(tab: chrome.tabs.Tab): boolean {
+  const base = chrome.runtime?.getURL?.('');
+  return !!base && (tab.url || tab.pendingUrl || '').startsWith(base);
+}
+
+/**
+ * The tabs web pages are in: those of browser windows, and of the popup windows pages open themselves
+ * (window.open with a size, as sign-in and payment pages do), which are no browser windows.
+ */
+async function webTabs(): Promise<chrome.tabs.Tab[]> {
+  const [normal, popup] = await Promise.all([
+    chrome.tabs.query({ windowType: 'normal' }),
+    chrome.tabs.query({ windowType: 'popup' }),
+  ]);
+  const seen = new Set<number | undefined>();
+  return [...normal, ...popup.filter(tab => !isExtensionTab(tab))].filter(tab => {
+    if (seen.has(tab.id)) return false;
+    seen.add(tab.id);
+    return true;
+  });
+}
+
 export default class BrowserContext {
   private _config: BrowserContextConfig;
   private _currentTabId: number | null = null;
@@ -38,9 +61,65 @@ export default class BrowserContext {
   private _generation = 0;
   /** tabs the agent opened itself: it may navigate them; every other web page is the user's */
   private _agentTabIds: Set<number> = new Set();
+  /** tabs opened while the agent works, oldest first, until it looks which of them its page opened */
+  private _createdTabs: { tabId: number; opener: number; expires: number; attempts: number }[] = [];
 
   constructor(config: Partial<BrowserContextConfig>) {
     this._config = { ...DEFAULT_BROWSER_CONTEXT_CONFIG, ...config };
+  }
+
+  public stopTrackingTabs(): void {
+    globalThis.chrome?.tabs?.onCreated?.removeListener?.(this._onTabCreated);
+    this._createdTabs = [];
+  }
+
+  // a window a page opens with window.open is created without its opener, which the browser fills in later:
+  // which page opened it is asked once the agent looks
+  private _onTabCreated = (tab: chrome.tabs.Tab): void => {
+    if (tab.id === undefined || this._currentTabId === null) return;
+    this._createdTabs.push({ tabId: tab.id, opener: this._currentTabId, expires: Date.now() + 15000, attempts: 0 });
+    if (this._createdTabs.length > 20) this._createdTabs.shift();
+  };
+
+  /**
+   * A tab or window the agent's page opened since the agent last looked, which no click of the agent's
+   * caught: a sign-in or payment popup that comes up a while after the click, or after typing or a key.
+   * The agent goes on in it, as after a click that opens a tab.
+   * @returns what to tell the model, or null when nothing opened
+   */
+  public async followOpenedTab(): Promise<string | null> {
+    if (this.hasOpenDialog) return null;
+    const created = this._createdTabs;
+    this._createdTabs = [];
+    const generation = this._generation;
+    const openerTabId = this._currentTabId;
+    if (openerTabId === null) return null;
+    // the latest first; a tab a click opened has been switched to already, so the agent is no longer on its opener
+    for (const candidate of created.reverse()) {
+      const { tabId, opener, expires } = candidate;
+      if (opener !== openerTabId || tabId === openerTabId || (candidate.attempts && Date.now() >= expires)) continue;
+      const tab: chrome.tabs.Tab | null = await chrome.tabs.get(tabId).catch(() => null);
+      if (generation !== this._generation || this._currentTabId !== openerTabId) return null;
+      if (!tab || tab.discarded || isExtensionTab(tab)) continue;
+      if (tab.openerTabId === undefined && ++candidate.attempts < 3 && Date.now() < expires) {
+        if (this._createdTabs.length < 20) this._createdTabs.unshift(candidate);
+        continue;
+      }
+      if (tab.openerTabId !== openerTabId) continue;
+      const win = await chrome.windows.get(tab.windowId).catch(() => null);
+      const kind = win?.type === 'popup' ? 'popup window' : 'tab';
+      await this.adoptOpenedTab(tabId, await this.frontTabId());
+      try {
+        await this.switchTab(tabId);
+      } catch (error) {
+        logger.warning(`Could not attach the ${kind} tab ${openerTabId} opened:`, error);
+        return `The page opened a new ${kind} by itself (tab ${tabId}), which could not be attached; you are still in tab ${openerTabId}.`;
+      }
+      const url = (await chrome.tabs.get(tabId).catch(() => null))?.url ?? tab.url ?? '';
+      logger.info(`Tab ${openerTabId} opened ${kind} ${tabId} by itself, going on in it`);
+      return `The page opened a new ${kind} by itself${url ? ` (${url})` : ''}; you are now in it (tab ${tabId}). The page that opened it is still in tab ${openerTabId}: switch_tab back to it once you are done here.`;
+    }
+    return null;
   }
 
   public getConfig(): BrowserContextConfig {
@@ -56,8 +135,14 @@ export default class BrowserContext {
     return this._currentTabId;
   }
 
-  public updateCurrentTabId(tabId: number): void {
+  public get hasOpenDialog(): boolean {
+    return this._currentTabId !== null && !!this._attachedPages.get(this._currentTabId)?.openDialog;
+  }
+
+  public updateCurrentTabId(tabId: number | null): void {
     // only update tab id, but don't attach it.
+    if (tabId === null) this.stopTrackingTabs();
+    else if (this._currentTabId === null) globalThis.chrome?.tabs?.onCreated?.addListener(this._onTabCreated);
     this._currentTabId = tabId;
   }
 
@@ -153,7 +238,7 @@ export default class BrowserContext {
       }
     }
     this._attachedPages.clear();
-    this._currentTabId = null;
+    this.updateCurrentTabId(null);
   }
 
   public async attachPage(page: Page): Promise<boolean> {
@@ -207,7 +292,7 @@ export default class BrowserContext {
       }
       logger.info('active tab', activeTab.id, activeTab.url, activeTab.title);
       const page = await this._attachTab(activeTab);
-      this._currentTabId = activeTab.id || null;
+      this.updateCurrentTabId(activeTab.id || null);
       return page;
     }
 
@@ -227,13 +312,13 @@ export default class BrowserContext {
    * @returns A set of tab IDs.
    */
   public async getAllTabIds(): Promise<Set<number>> {
-    const tabs = await chrome.tabs.query({ windowType: 'normal' });
+    const tabs = await webTabs();
     return new Set(tabs.map(tab => tab.id).filter(id => id !== undefined));
   }
 
   /** The tab a click on openerTabId opened, given the tabs open before it; see pickOpenedTab */
   public async findOpenedTab(initialTabIds: Set<number>, openerTabId: number): Promise<number | undefined> {
-    const tabs = await chrome.tabs.query({ windowType: 'normal' });
+    const tabs = await webTabs();
     return pickOpenedTab(tabs, initialTabIds, openerTabId);
   }
 
@@ -365,7 +450,7 @@ export default class BrowserContext {
 
     // _currentTabId changes only once the tab is attached: when it is not, the agent stays on the tab it had
     const page = await this._attachTab(tab);
-    this._currentTabId = tabId;
+    this.updateCurrentTabId(tabId);
     return page;
   }
 
@@ -397,7 +482,7 @@ export default class BrowserContext {
     // Reattach the page after navigation completes
     const updatedPage = await this._getOrCreatePage(await chrome.tabs.get(tabId), true);
     await this.attachPage(updatedPage);
-    this._currentTabId = tabId;
+    this.updateCurrentTabId(tabId);
   }
 
   public async openTab(url: string): Promise<Page> {
@@ -427,7 +512,7 @@ export default class BrowserContext {
     // Create and attach the page after tab is fully loaded and activated
     const page = await this._getOrCreatePage(updatedTab);
     await this.attachPage(page);
-    this._currentTabId = tab.id;
+    this.updateCurrentTabId(tab.id);
 
     return page;
   }
@@ -459,7 +544,7 @@ export default class BrowserContext {
     await chrome.tabs.remove(tabId);
     // update current tab id if needed
     if (this._currentTabId === tabId) {
-      this._currentTabId = null;
+      this.updateCurrentTabId(null);
     }
   }
 
@@ -480,7 +565,7 @@ export default class BrowserContext {
     this._agentTabIds.delete(tabId);
     // update current tab id if needed
     if (this._currentTabId === tabId) {
-      this._currentTabId = null;
+      this.updateCurrentTabId(null);
     }
   }
 

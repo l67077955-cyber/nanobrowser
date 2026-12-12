@@ -12,6 +12,20 @@ const URL_A = 'https://live.bilibili.com/1724214024?live_from=x';
 const click = (index: number) => [{ click_element: { intent: 'like', index } }];
 
 describe('FailedClickTracker', () => {
+  it('distinguishes controls in different rows, changed labels and query routes', () => {
+    const tracker = new FailedClickTracker();
+    const target = (path: string, label = 'Open', url = URL_A) =>
+      clickTargets(click(1), new Map([[1, node(1, path, label)]]), url);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      tracker.remember(target('/li[1]/button'));
+      tracker.judge('Failed');
+    }
+    expect(tracker.refusal(target('/li[1]/button'))).not.toBeNull();
+    expect(tracker.refusal(target('/li[2]/button'))).toBeNull();
+    expect(tracker.refusal(target('/li[1]/button', 'Close'))).toBeNull();
+    expect(tracker.refusal(target('/li[1]/button', 'Open', `${URL_A}&page=2`))).toBeNull();
+  });
+
   it('refuses the element clicked in two failed steps, though its index changed', () => {
     const tracker = new FailedClickTracker();
     const follow = (index: number) =>

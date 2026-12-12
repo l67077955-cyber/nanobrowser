@@ -5,10 +5,12 @@ import type { BrowserState } from '@src/background/browser/views';
 import { ActionResult } from '@src/background/agent/types';
 import {
   buildActionSpace,
+  buildBoxRequest,
   buildJevRequest,
   groupCandidates,
   interpretAnswers,
   JevDecisionEngine,
+  parseBoxAnswer,
   searchAlreadySubmitted,
   shortlistCandidates,
   targetFloor,
@@ -147,7 +149,24 @@ describe('Jev action space', () => {
       'select_target',
       'type_text_target',
     ]);
-    expect(body.state.page.text).toContain('Create account');
+    expect((body.state as { page: { text: string } }).page.text).toContain('Create account');
+  });
+
+  it('includes the screenshot in the OpenRouter or TypeSafe wire format when present', () => {
+    const state = { ...signupPage(), screenshot: 'QUJD' };
+    const space = buildActionSpace(state.selectorMap);
+    const orBody = buildJevRequest(state, space, 'goal', [], 'typesafe/jev-1.14:latest');
+    expect(Array.isArray(orBody.state)).toBe(true);
+    expect((orBody.state as unknown[])[0]).toEqual({
+      type: 'image_url',
+      image_url: { url: 'data:image/jpeg;base64,QUJD' },
+    });
+
+    const tsBody = buildJevRequest(state, space, 'goal', [], 'jev-latest') as Record<string, unknown>;
+    expect(tsBody.assets).toEqual({
+      screenshot: { type: 'image', format: 'jpeg', data_base64: 'QUJD' },
+    });
+    expect((tsBody.state as Record<string, unknown>).screenshot).toBe('screenshot');
   });
 });
 
@@ -313,6 +332,17 @@ describe('JevDecisionEngine', () => {
     expect((await lenient.decide(signupPage(), signal)).decision).not.toBeNull();
   });
 
+  it('allows repeated clicks when the page shows a changed quantity', async () => {
+    const { engine } = engineWith({ operation: choice('CLICK', OPS), click_target: choice('1', ['1', '3', 'none']) });
+    for (let quantity = 1; quantity <= 5; quantity++) {
+      const state = signupPage();
+      state.selectorMap.get(1)!.attributes.value = String(quantity);
+      const result = await engine.decide(state, signal);
+      expect(result.decision).not.toBeNull();
+      engine.observeStep([{ click_element: { index: 1 } }], [new ActionResult()], state);
+    }
+  });
+
   it('defers after the same decision repeats three times', async () => {
     const { engine } = engineWith({ operation: choice('CLICK', OPS), click_target: choice('3', ['1', '3', 'none']) });
     expect((await engine.decide(signupPage(), signal)).decision).not.toBeNull();
@@ -321,8 +351,9 @@ describe('JevDecisionEngine', () => {
   });
 
   it('defers a click the last two steps already made, whoever decided them', async () => {
-    const { engine } = engineWith({ operation: choice('CLICK', OPS), click_target: choice('3', ['1', '3', 'none']) });
-    const llmClick = [{ click_element: { intent: 'open the menu', index: 3 } }];
+    // the email field, not the submit button: a submit hands the next step to the LLM on its own
+    const { engine } = engineWith({ operation: choice('CLICK', OPS), click_target: choice('1', ['1', '3', 'none']) });
+    const llmClick = [{ click_element: { intent: 'open the menu', index: 1 } }];
     engine.observeStep(llmClick, [new ActionResult()], signupPage());
     expect((await engine.decide(signupPage(), signal)).decision).not.toBeNull();
     engine.observeStep(llmClick, [new ActionResult()], signupPage());
@@ -332,6 +363,8 @@ describe('JevDecisionEngine', () => {
   it('defers a click on the same button when the page renumbered it', async () => {
     // the page re-rendered: the same button reads as another number, and a loop through it is what to catch
     const state = signupPage();
+    // a plain button: a submit would hand the next step to the LLM on its own, whatever the loop check says
+    state.selectorMap.get(3)!.attributes.type = 'button';
     const renumbered = {
       ...state,
       selectorMap: new Map([
@@ -351,7 +384,102 @@ describe('JevDecisionEngine', () => {
     );
     // the same button, now at another number
     engine.observeStep([{ click_element: { intent: 'Submit the reply', index: 7 } }], [new ActionResult()], renumbered);
-    expect((await engine.decide(renumbered, signal)).decision).toBeNull();
+    const { decision, trace } = await engine.decide(renumbered, signal);
+    expect(decision).toBeNull();
+    expect(trace?.deferred).toBe('same action repeated');
+  });
+
+  describe('leaves the step to the LLM when the page has to be looked at first', () => {
+    const typeEmail = { operation: choice('TYPE_TEXT', OPS), type_text_target: choice('1', ['1', 'none']) };
+
+    it('after a submit, and takes the step after that again', async () => {
+      const { engine, fetchImpl } = engineWith(typeEmail);
+      await engine.decide(signupPage(), signal);
+      engine.observeStep([{ click_element: { intent: 'Sign up', index: 3 } }], [new ActionResult()]);
+      const { decision, trace } = await engine.decide(signupPage(), signal);
+      expect(decision).toBeNull();
+      expect(trace?.deferred).toBe('just submitted');
+      // Jev is not even asked
+      expect(fetchImpl).toHaveBeenCalledOnce();
+
+      engine.observeStep([{ read_page: { intent: 'read the answer', offset: 0 } }], [new ActionResult()]);
+      expect((await engine.decide(signupPage(), signal)).decision).not.toBeNull();
+    });
+
+    it('after a wait for results', async () => {
+      const { engine } = engineWith(typeEmail);
+      engine.observeStep([{ wait: { intent: 'let it finish', seconds: 6 } }], [new ActionResult()]);
+      expect((await engine.decide(signupPage(), signal)).trace?.deferred).toBe('results may have come in');
+    });
+
+    it('after a step that failed', async () => {
+      const { engine } = engineWith(typeEmail);
+      engine.observeStep(
+        [{ read_page: { intent: 'read', offset: 0 } }],
+        [new ActionResult({ error: 'The page did not answer within 10 seconds' })],
+      );
+      expect((await engine.decide(signupPage(), signal)).trace?.deferred).toBe('the last step failed');
+    });
+
+    it('on another tab than the last step', async () => {
+      const { engine } = engineWith(typeEmail);
+      const onTab = (tabId: number) => ({ ...signupPage(), tabId });
+      expect((await engine.decide(onTab(1), signal)).decision).not.toBeNull();
+      engine.observeStep([{ switch_tab: { intent: 'back to the form', tab_id: 2 } }], [new ActionResult()]);
+      expect((await engine.decide(onTab(2), signal)).trace?.deferred).toBe('now on another tab');
+      expect((await engine.decide(onTab(2), signal)).decision).not.toBeNull();
+    });
+  });
+
+  it('defers typing what the field already holds', async () => {
+    const page = signupPage();
+    page.selectorMap.get(1)!.attributes.value = 'a@b.com';
+    const { engine } = engineWith({
+      operation: choice('TYPE_TEXT', OPS),
+      type_text_target: choice('1', ['1', 'none']),
+    });
+    const { decision, trace } = await engine.decide(page, signal);
+    expect(decision).toBeNull();
+    expect(trace?.deferred).toBe('field already holds that text');
+  });
+
+  it('defers typing into a captcha field so the LLM navigator can use solve_captcha or ask_user', async () => {
+    const page = signupPage();
+    const field = page.selectorMap.get(1)!;
+    field.attributes.name = 'verCodeInput';
+    field.attributes['aria-label'] = '請輸入驗證碼。';
+    const { engine, textLLM } = engineWith({
+      operation: choice('TYPE_TEXT', OPS),
+      type_text_target: choice('1', ['1', 'none']),
+    });
+    const { decision, trace } = await engine.decide(page, signal);
+    expect(decision).toBeNull();
+    expect(trace?.deferred).toBe('captcha field');
+    expect(textLLM.invoke).not.toHaveBeenCalled();
+  });
+
+  it('sends TypeSafe-Danger-Zone-Images header when TypeSafe request includes screenshot assets', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            answers: {
+              operation: choice('CLICK', [...OPS, 'CLICK_AT']),
+              click_target: choice('3', ['1', '3', 'none']),
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    const engine = new JevDecisionEngine({
+      apiKey: 'ts-key',
+      textLLM: {} as BaseChatModel,
+      getGoal: () => 'goal',
+      fetchImpl,
+    });
+    await engine.decide({ ...signupPage(), screenshot: 'QUJD' }, signal);
+    const init = fetchImpl.mock.calls[0][1];
+    expect((init?.headers as Record<string, string>)['TypeSafe-Danger-Zone-Images']).toBe('true');
   });
 
   it('throws on HTTP errors so the navigator can fall back', async () => {
@@ -576,5 +704,147 @@ describe('Jev target narrowing', () => {
       decision: null,
       trace: { deferred: 'no element fits CLICK', path: ['[1-5]'] },
     });
+  });
+});
+
+describe('Jev 1.14 visual box clicking', () => {
+  const signal = new AbortController().signal;
+  const CONTROL_OPS = ['CLICK_AT', 'SCROLL_DOWN', 'SCROLL_UP', 'WAIT', 'ABSTAIN', 'DONE', 'BLOCKED'];
+  const canvasState = (): BrowserState => ({
+    tabs: [],
+    elementTree: el('body', {}, null),
+    selectorMap: new Map(),
+    tabId: 1,
+    url: 'https://www.figma.com/design/abc/Untitled',
+    title: 'Untitled – Figma',
+    screenshot: 'base64jpeg',
+    scrollY: 0,
+    scrollHeight: 800,
+    visualViewportHeight: 800,
+  });
+
+  const choice = (picked: string, ids: string[], confidence = 0.95) => ({
+    type: 'choice',
+    choice: picked,
+    probabilities: Object.fromEntries(ids.map(id => [id, id === picked ? 1 : 0])),
+    confidence,
+  });
+
+  it('parses nested and flat box answers and rejects invalid coordinates', () => {
+    expect(parseBoxAnswer({ box: { left: 0.2, right: 0.4, top: 0.1, bottom: 0.3 }, confidence: 0.9 })).toEqual({
+      x: 0.3,
+      y: 0.2,
+      confidence: 0.9,
+    });
+    expect(parseBoxAnswer({ left: 0.5, right: 0.7, top: 0.4, bottom: 0.6 })).toEqual({
+      x: 0.6,
+      y: 0.5,
+      confidence: null,
+    });
+    expect(parseBoxAnswer({ left: 0.8, right: 0.2, top: 0.1, bottom: 0.3 })).toBeNull();
+    expect(parseBoxAnswer({ left: -0.1, right: 0.2, top: 0.1, bottom: 0.3 })).toBeNull();
+  });
+
+  it.each([0.95, 0.2])('captures the box rather than clicking it only when confident (%s)', async confidence => {
+    const edges = { left: 0.1, top: 0.2, right: 0.65, bottom: 0.9 };
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ answers: { operation: choice('CAPTURE_REGION', [...CONTROL_OPS, 'CAPTURE_REGION']) } }),
+      )
+      .mockResolvedValueOnce(Response.json({ answers: { box_target: { box: edges, confidence } } }));
+    const engine = new JevDecisionEngine({
+      apiKey: 'ts-test',
+      textLLM: {} as BaseChatModel,
+      getGoal: () => '幫我截圖右邊的圖片',
+      fetchImpl,
+    });
+    const result = await engine.decide(canvasState(), signal);
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(body.questions.operation.criteria.CAPTURE_REGION).toBeTruthy();
+    if (confidence > 0.75) {
+      expect(result.decision?.action).toEqual([{ capture_region: { intent: 'Save screenshot', ...edges } }]);
+    } else {
+      expect(result.decision).toBeNull();
+      expect(result.trace?.deferred).toBe('unsure which region to capture');
+    }
+  });
+
+  it('uses Jev 1.14 box question to click_at on a canvas page with no DOM elements', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ answers: { operation: choice('CLICK_AT', CONTROL_OPS) } }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            answers: { box_target: { box: { left: 0.4, right: 0.6, top: 0.2, bottom: 0.4 }, confidence: 0.92 } },
+          }),
+          { status: 200 },
+        ),
+      );
+    const engine = new JevDecisionEngine({
+      apiKey: 'ts-test',
+      textLLM: {} as BaseChatModel,
+      getGoal: () => 'Click the center of the Figma canvas',
+      fetchImpl,
+    });
+    const result = await engine.decide(canvasState(), signal);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const secondBody = JSON.parse(String(fetchImpl.mock.calls[1][1]?.body));
+    expect(secondBody.questions.box_target.type).toBe('box');
+    expect(result.decision?.action).toEqual([{ click_at: { intent: 'click_at (0.500, 0.300)', x: 0.5, y: 0.3 } }]);
+  });
+
+  it('does not group distinct canvas targets into a single repeated click', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const engine = new JevDecisionEngine({
+      apiKey: 'ts-test',
+      textLLM: {} as BaseChatModel,
+      getGoal: () => 'Click three shapes',
+      fetchImpl,
+    });
+    for (const left of [0.1, 0.3, 0.5]) {
+      fetchImpl
+        .mockResolvedValueOnce(Response.json({ answers: { operation: choice('CLICK_AT', CONTROL_OPS) } }))
+        .mockResolvedValueOnce(
+          Response.json({
+            answers: { box_target: { box: { left, right: left + 0.1, top: 0.2, bottom: 0.3 }, confidence: 0.96 } },
+          }),
+        );
+      expect((await engine.decide(canvasState(), signal)).decision?.action[0]).toHaveProperty('click_at');
+    }
+  });
+
+  it('defers to LLM when box confidence is below target floor', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ answers: { operation: choice('CLICK_AT', CONTROL_OPS) } }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            answers: { box_target: { box: { left: 0.4, right: 0.6, top: 0.2, bottom: 0.4 }, confidence: 0.3 } },
+          }),
+          { status: 200 },
+        ),
+      );
+    const engine = new JevDecisionEngine({
+      apiKey: 'ts-test',
+      textLLM: {} as BaseChatModel,
+      getGoal: () => 'Click the center of the Figma canvas',
+      fetchImpl,
+    });
+    const result = await engine.decide(canvasState(), signal);
+    expect(result.decision).toBeNull();
+    expect(result.trace?.deferred).toBe('unsure where to click');
+  });
+
+  it('buildBoxRequest includes screenshot assets for TypeSafe API', () => {
+    const req = buildBoxRequest(canvasState(), 'Click frame', [], 'jev-latest') as Record<string, unknown>;
+    expect(req.assets).toBeDefined();
+    expect((req.questions as Record<string, { type: string }>).box_target.type).toBe('box');
   });
 });

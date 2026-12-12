@@ -6,13 +6,14 @@ import type { BrowserState } from '@src/background/browser/views';
 import type { ActionResult } from '../types';
 import type { DecisionAlternative, JevTrace } from '@extension/storage';
 import type { EngineResult, NavigatorDecisionEngine } from './types';
-import { identityOf } from '../elementIdentity';
+import { identityOf, progressKey } from '../elementIdentity';
+import { requestsCapture, type CaptureBox } from '../capture';
 
 const logger = createLogger('JevEngine');
 
 // Wire format and prompts follow jev-ultrafast (MIT): https://github.com/aleksvega/jev-ultrafast
 const OPENROUTER_URL = 'https://openrouter.ai/api/alpha/decisions';
-const OPENROUTER_MODEL = 'typesafe/jev-1.13:latest';
+const OPENROUTER_MODEL = 'typesafe/jev-1.14:latest';
 const TYPESAFE_URL = 'https://api.typesafe.ai/v1/systemone';
 const TYPESAFE_MODEL = 'jev-latest';
 
@@ -91,6 +92,12 @@ const CONTROLS = {
   ABSTAIN: 'Do nothing this step: no operation is clearly right, so a more careful model decides.',
   DONE: 'Every requirement is visibly satisfied.',
   BLOCKED: 'No supported operation can progress.',
+};
+
+const VISUAL_CONTROLS = {
+  CLICK_AT: 'Click an unindexed visual target or canvas region visible in the screenshot.',
+  CAPTURE_REGION:
+    'Save the requested visible image or region as a PNG screenshot, without clicking. Only when fully visible and not already saved.',
 };
 
 const TEXT_INPUT_TYPES = new Set([
@@ -452,13 +459,31 @@ const isStateful = (e: JevElement) =>
   e.expanded !== undefined ||
   e.operations.some(op => op !== 'CLICK');
 
-type PageState = Pick<BrowserState, 'url' | 'title' | 'elementTree'>;
+type PageState = Pick<BrowserState, 'url' | 'title' | 'elementTree'> & { screenshot?: string | null };
 
 const requestState = (state: PageState, elements: JevElement[], history: JevHistoryEntry[]) => ({
   page: { url: state.url, title: state.title, text: pageText(state.elementTree) },
   elements,
   recent_actions: history.slice(-HISTORY_SIZE),
 });
+
+/**
+ * Attaches the page screenshot in the wire shape the endpoint expects:
+ * OpenRouter takes an `image_url` part inside `state`, while TypeSafe takes top-level `assets`.
+ */
+function withScreenshot(pageState: Record<string, unknown>, screenshot: string | null | undefined, model: string) {
+  if (!screenshot) return { state: pageState };
+  const raw = screenshot.replace(/^data:image\/\w+;base64,/, '');
+  if (model.includes('/')) {
+    return {
+      state: [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${raw}` } }, pageState],
+    };
+  }
+  return {
+    assets: { screenshot: { type: 'image', format: 'jpeg', data_base64: raw } },
+    state: { screenshot: 'screenshot', ...pageState },
+  };
+}
 
 export function buildJevRequest(
   state: PageState,
@@ -467,9 +492,14 @@ export function buildJevRequest(
   history: JevHistoryEntry[],
   model: string,
   maxOptions = MAX_CHOICE_OPTIONS,
+  capture = requestsCapture(goal),
 ) {
   const operations: Record<string, string> = {};
   for (const op of Object.keys(space.targets) as Operation[]) operations[op] = OPERATION_LABELS[op];
+  if (state.screenshot) {
+    operations.CLICK_AT = VISUAL_CONTROLS.CLICK_AT;
+    if (capture) operations.CAPTURE_REGION = VISUAL_CONTROLS.CAPTURE_REGION;
+  }
   Object.assign(operations, CONTROLS);
 
   const questions: Record<string, unknown> = {
@@ -483,7 +513,69 @@ export function buildJevRequest(
 
   // A grouped question already names every element, so the full list would only double the request
   const elements = grouped ? space.elements.filter(isStateful) : space.elements;
-  return { model, state: requestState(state, elements, history), questions };
+  return { model, ...withScreenshot(requestState(state, elements, history), state.screenshot, model), questions };
+}
+
+/** Follow-up request asking Jev 1.14's `box` primitive to locate a visual target on the screenshot */
+export function buildBoxRequest(
+  state: PageState,
+  goal: string,
+  history: JevHistoryEntry[],
+  model: string,
+  capture = false,
+) {
+  const pageState = {
+    page: { url: state.url, title: state.title, text: pageText(state.elementTree) },
+    recent_actions: history.slice(-HISTORY_SIZE),
+  };
+  return {
+    model,
+    ...withScreenshot(pageState, state.screenshot, model),
+    questions: {
+      box_target: {
+        type: 'box',
+        instructions: capture
+          ? `Bound the entire visible image or region requested for a screenshot, excluding surrounding controls. Goal: ${goal}`
+          : `Find the visual target to click next in the screenshot to advance the goal: ${goal}`,
+      },
+    },
+  };
+}
+
+export interface BoxLocation {
+  x: number;
+  y: number;
+  confidence: number | null;
+}
+
+function parseBoxEdges(answer: unknown): (CaptureBox & { confidence: number | null }) | null {
+  if (!answer || typeof answer !== 'object') return null;
+  const raw = answer as Record<string, unknown>;
+  const box = (raw.box && typeof raw.box === 'object' ? raw.box : raw) as Record<string, unknown>;
+  const { top, bottom, left, right } = box;
+  const edges = [top, bottom, left, right];
+  if (!edges.every((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1)) {
+    return null;
+  }
+  if (edges[2] >= edges[3] || edges[0] >= edges[1]) {
+    return null;
+  }
+  const rawConf = raw.confidence;
+  const confidence =
+    typeof rawConf === 'number' && Number.isFinite(rawConf) && rawConf >= 0 && rawConf <= 1 ? rawConf : null;
+  return { top: edges[0], bottom: edges[1], left: edges[2], right: edges[3], confidence };
+}
+
+export function parseBoxAnswer(answer: unknown): BoxLocation | null {
+  const box = parseBoxEdges(answer);
+  if (!box) return null;
+  const { left, top, right, bottom, confidence } = box;
+  const roundCoord = (v: number) => Math.round(v * 10000) / 10000;
+  return {
+    x: roundCoord(((left as number) + (right as number)) / 2),
+    y: roundCoord(((top as number) + (bottom as number)) / 2),
+    confidence,
+  };
 }
 
 /** Follow-up request that asks only for the target of an already chosen operation, inside one group */
@@ -502,7 +594,11 @@ export function buildNarrowRequest(
   const grouped = groupCandidates(candidates, maxOptions) !== null;
   return {
     model,
-    state: requestState(state, grouped ? members.filter(isStateful) : members, history),
+    ...withScreenshot(
+      requestState(state, grouped ? members.filter(isStateful) : members, history),
+      state.screenshot,
+      model,
+    ),
     questions: { [targetQuestionId(operation)]: targetQuestion(operation, candidates, goal, maxOptions) },
   };
 }
@@ -544,7 +640,7 @@ export type JevChoice =
   | ({ kind: 'group'; label: string; candidates: TargetCandidates } & TargetPick)
   | {
       kind: 'control';
-      operation: keyof typeof CONTROLS;
+      operation: keyof typeof CONTROLS | keyof typeof VISUAL_CONTROLS;
       confidence: number;
       /** the operation Jev chose before it found no target for it, and how it weighed the targets */
       declined?: TargetPick;
@@ -601,11 +697,22 @@ export function interpretAnswers(
   answers: Record<string, unknown>,
   space: JevActionSpace,
   maxOptions = MAX_CHOICE_OPTIONS,
+  hasScreenshot = false,
+  capture = false,
 ): JevChoice {
-  const opIds = [...Object.keys(space.targets), ...Object.keys(CONTROLS)];
+  const opIds = [
+    ...Object.keys(space.targets),
+    ...(hasScreenshot ? ['CLICK_AT'] : []),
+    ...(hasScreenshot && capture ? ['CAPTURE_REGION'] : []),
+    ...Object.keys(CONTROLS),
+  ];
   const op = validateChoice(answers.operation, opIds);
-  if (op.choice in CONTROLS) {
-    return { kind: 'control', operation: op.choice as keyof typeof CONTROLS, confidence: op.confidence };
+  if (op.choice in CONTROLS || op.choice in VISUAL_CONTROLS) {
+    return {
+      kind: 'control',
+      operation: op.choice as keyof typeof CONTROLS | keyof typeof VISUAL_CONTROLS,
+      confidence: op.confidence,
+    };
   }
   const operation = op.choice as Operation;
   return interpretTarget(
@@ -683,13 +790,19 @@ export async function postJev(
   taskSignal: AbortSignal,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ answers?: Record<string, unknown> }> {
+  const hasAssets = typeof body === 'object' && body !== null && 'assets' in body;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+    ...(hasAssets ? { 'TypeSafe-Danger-Zone-Images': 'true' } : {}),
+  };
   for (let attempt = 0; ; attempt++) {
     const signal = AbortSignal.any([taskSignal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
     let response: Response;
     try {
       response = await fetchImpl(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        headers,
         body: JSON.stringify(body),
         signal,
       });
@@ -712,10 +825,33 @@ const TARGET_WINDOW = 3;
 /** how often the same element may appear in that window: the third time is a loop, not progress */
 const TARGET_REPEAT_LIMIT = 2;
 
+const CAPTCHA_FIELD_HINT =
+  /captcha|kaptcha|ver(?:if\w*)?_?code|valid\w*_?code|v_?code|check_?code|auth_?code|img_?code|sec(?:urity)?_?code|rand_?code|yzm|[图形图片验证驗證校验校驗]码|[圖形圖片驗證校驗]碼/i;
+
+/** Whether a field is for a captcha or verification code, which needs `solve_captcha` or `ask_user` instead of `jev-text` */
+export function isCaptchaField(
+  target: Pick<Target, 'index' | 'label'>,
+  selectorMap?: Map<number, DOMElementNode>,
+): boolean {
+  if (CAPTCHA_FIELD_HINT.test(target.label)) return true;
+  const attrs = selectorMap?.get(target.index)?.attributes;
+  if (!attrs) return false;
+  return [attrs.id, attrs.name, attrs.placeholder, attrs['aria-label'], attrs.title].some(
+    v => !!v && CAPTCHA_FIELD_HINT.test(v),
+  );
+}
+
+function targetKey(state: BrowserState, index: number): string | null {
+  const node = state.selectorMap.get(index);
+  if (!node) return null;
+  return JSON.stringify([identityOf(node, state.url), node.attributes.id || node.attributes.href || node.xpath]);
+}
+
 export interface JevEngineOptions {
   apiKey: string;
   textLLM: BaseChatModel;
   getGoal: () => string;
+  captureRequested?: () => boolean;
   /**
    * below these, a pick goes to the LLM navigator instead of being executed;
    * the target floor eases on questions with many options (see targetFloor)
@@ -738,6 +874,10 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
   private recentTargets: string[] = [];
   /** the page the last decision was made on: the step's actions belong to it */
   private lastState: BrowserState | null = null;
+  /** the tab the last decision was asked about */
+  private lastTabId: number | null = null;
+  /** why the coming step is the LLM's whatever Jev would pick, set by the step before it; null when Jev may act */
+  private lookFirst: string | null = null;
 
   constructor(private readonly options: JevEngineOptions) {
     ({ url: this.url, model: this.model } = jevEndpoint(options.apiKey));
@@ -745,8 +885,30 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
 
   async decide(state: BrowserState, signal: AbortSignal): Promise<EngineResult> {
     this.lastState = state;
+    // Jev sees the page and the goal, not what the steps so far were for: on another tab it acted on a form it
+    // took for the one it was filling, and after a run it typed the last question again instead of reading
+    // the answer. There the LLM looks first.
+    const tabChanged = this.lastTabId !== null && state.tabId !== undefined && state.tabId !== this.lastTabId;
+    const lookFirst = tabChanged ? 'now on another tab' : this.lookFirst;
+    this.lastTabId = state.tabId ?? this.lastTabId;
+    this.lookFirst = null;
+    if (lookFirst) {
+      return {
+        decision: null,
+        trace: {
+          model: this.model,
+          latencyMs: 0,
+          operation: 'NONE',
+          confidence: 0,
+          alternatives: [],
+          deferred: lookFirst,
+          noPick: `Jev was not asked: ${lookFirst}, so the LLM looks at the page first`,
+        },
+      };
+    }
+
     const space = buildActionSpace(state.selectorMap);
-    if (space.elements.length === 0) {
+    if (space.elements.length === 0 && !state.screenshot) {
       return {
         decision: null,
         trace: {
@@ -764,8 +926,12 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
     const goal = this.options.getGoal();
     const started = performance.now();
     const maxOptions = this.options.maxChoiceOptions ?? MAX_CHOICE_OPTIONS;
-    const response = await this.post(buildJevRequest(state, space, goal, this.history, this.model, maxOptions), signal);
-    let choice = interpretAnswers(response.answers ?? {}, space, maxOptions);
+    const capture = this.options.captureRequested?.() ?? requestsCapture(goal);
+    const response = await this.post(
+      buildJevRequest(state, space, goal, this.history, this.model, maxOptions, capture),
+      signal,
+    );
+    let choice = interpretAnswers(response.answers ?? {}, space, maxOptions, Boolean(state.screenshot), capture);
     // Ask again inside a picked group until an element is left; when unsure of the target, ask again over
     // the likeliest few. Each request offers fewer candidates than the last, so this ends.
     const path: string[] = [];
@@ -809,10 +975,9 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
       return { decision: null, trace: { ...trace, deferred: this.unsure(choice) ?? 'unsure which element' } };
     }
     // the element this step would act on, by what it is: the number it carries changes with every step
-    const targetIdentity =
-      choice.kind === 'action' ? identityOf(state.selectorMap.get(choice.target.index), state.url) : null;
+    const targetIdentity = choice.kind === 'action' ? targetKey(state, choice.target.index) : null;
     const deferral =
-      this.deferralReason(choice, targetIdentity) ??
+      this.deferralReason(choice, targetIdentity, progressKey(state)) ??
       (choice.kind === 'action' &&
       choice.operation === 'CLICK' &&
       searchAlreadySubmitted(choice.target.index, state.selectorMap, state.url)
@@ -821,7 +986,7 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
     if (deferral) return { decision: null, trace: { ...trace, deferred: deferral } };
 
     const action = await this.toAction(choice, state, goal, signal);
-    if (!action) return { decision: null, trace: { ...trace, deferred: 'no value for the field' } };
+    if (typeof action === 'string') return { decision: null, trace: { ...trace, deferred: action } };
     return {
       decision: {
         current_state: {
@@ -836,7 +1001,7 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
   }
 
   /** Why this choice should go to the LLM instead, or null to execute it */
-  private deferralReason(choice: ResolvedChoice, identity: string | null): string | null {
+  private deferralReason(choice: ResolvedChoice, identity: string | null, page: string): string | null {
     // DONE needs a written answer and BLOCKED needs reasoning: both are the LLM's job.
     if (choice.kind === 'control' && choice.operation === 'DONE') return 'task looks done';
     if (choice.kind === 'control' && choice.operation === 'BLOCKED') return 'no way forward';
@@ -849,10 +1014,17 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
       return `unsure whether to ${choice.operation.toLowerCase().replace('_', ' ')}`;
     }
 
+    if (choice.operation === 'CLICK_AT' || choice.operation === 'CAPTURE_REGION') {
+      this.lastDecisionKey = null;
+      return null;
+    }
     // Same decision three times in a row means the page is not responding to it; let the LLM look.
     // The element counts as what it is, not by the number it carried: a re-rendered button is the same one.
-    const key =
-      choice.kind === 'action' ? (identity ?? `${choice.operation}:${choice.target.index}`) : choice.operation;
+    const key = JSON.stringify([
+      page,
+      choice.operation,
+      identity ?? (choice.kind === 'action' ? choice.target.index : null),
+    ]);
     this.repeatCount = key === this.lastDecisionKey ? this.repeatCount + 1 : 0;
     this.lastDecisionKey = key;
     if (this.repeatCount >= 2) return 'same action repeated';
@@ -860,7 +1032,8 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
     // has the memory of what the last steps did and can see that the page did not move on.
     if (
       identity &&
-      this.recentTargets.slice(-TARGET_WINDOW).filter(target => target === identity).length >= TARGET_REPEAT_LIMIT
+      choice.operation === 'CLICK' &&
+      this.recentTargets.filter(target => target === key).length >= TARGET_REPEAT_LIMIT
     ) {
       return 'same action repeated';
     }
@@ -888,6 +1061,7 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
   }
 
   observeStep(actions: Record<string, unknown>[], results: ActionResult[], state?: BrowserState): void {
+    this.lookFirst = this.reasonToLook(actions, results, state ?? this.lastState);
     actions.forEach((action, i) => {
       const [name, args] = Object.entries(action)[0] ?? [];
       if (!name) return;
@@ -903,24 +1077,68 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
       // what the step acted on, by what the element is: the same button reads as another number after
       // the page re-renders, and a loop through the same button is what has to be caught
       const stepState = state ?? this.lastState;
-      const target =
-        stepState && typeof a.index === 'number' ? identityOf(stepState.selectorMap.get(a.index), stepState.url) : null;
-      if (target) this.recentTargets.push(target);
+      const target = stepState && typeof a.index === 'number' ? targetKey(stepState, a.index) : null;
+      if (target && stepState && name === 'click_element' && results[i] && !error && !results[i].pending) {
+        this.recentTargets.push(JSON.stringify([progressKey(stepState), 'CLICK', target]));
+      }
     });
     this.history = this.history.slice(-HISTORY_SIZE);
     this.recentTargets = this.recentTargets.slice(-TARGET_WINDOW);
   }
 
+  /**
+   * Why the step after these actions is the LLM's: what a failed action, a submitted form or a wait for results
+   * left on the page has to be read before going on. Null when Jev may take it.
+   */
+  private reasonToLook(
+    actions: Record<string, unknown>[],
+    results: ActionResult[],
+    state: BrowserState | null,
+  ): string | null {
+    if (results.some(result => result?.error)) return 'the last step failed';
+    for (const action of actions) {
+      const [name, args] = Object.entries(action)[0] ?? [];
+      if (name === 'wait') return 'results may have come in';
+      if (name === 'capture_region') return 'check screenshot result before saving another';
+      const index = (args as Record<string, unknown> | undefined)?.index;
+      const node = name === 'click_element' && typeof index === 'number' ? state?.selectorMap.get(index) : null;
+      if (node && isSubmitControl(node)) return 'just submitted';
+    }
+    return null;
+  }
+
+  /** The navigator action for a choice, or why there is none: then the step goes to the LLM */
   private async toAction(
     choice: ResolvedChoice,
     state: BrowserState,
     goal: string,
     signal: AbortSignal,
-  ): Promise<Record<string, unknown> | null> {
+  ): Promise<Record<string, unknown> | string> {
     if (choice.kind === 'control') {
       const intent = choice.operation.toLowerCase();
       if (choice.operation === 'SCROLL_DOWN') return { next_page: { intent } };
       if (choice.operation === 'SCROLL_UP') return { previous_page: { intent } };
+      if (choice.operation === 'CLICK_AT' || choice.operation === 'CAPTURE_REGION') {
+        const capture = choice.operation === 'CAPTURE_REGION';
+        const boxRes = await this.post(buildBoxRequest(state, goal, this.history, this.model, capture), signal);
+        if (capture) {
+          const edges = parseBoxEdges(boxRes.answers?.box_target);
+          if (
+            !edges ||
+            edges.confidence === null ||
+            edges.confidence < Math.max(0.75, this.options.minTargetConfidence ?? 0)
+          ) {
+            return 'unsure which region to capture';
+          }
+          const { left, top, right, bottom } = edges;
+          return { capture_region: { intent: 'Save screenshot', left, top, right, bottom } };
+        }
+        const box = parseBoxAnswer(boxRes.answers?.box_target);
+        if (!box) return 'no visual target found';
+        const targetFloorValue = this.options.minTargetConfidence ?? DEFAULT_MIN_TARGET_CONFIDENCE;
+        if (box.confidence !== null && box.confidence < targetFloorValue) return 'unsure where to click';
+        return { click_at: { intent: `click_at (${box.x.toFixed(3)}, ${box.y.toFixed(3)})`, x: box.x, y: box.y } };
+      }
       return { wait: { intent, seconds: 1 } };
     }
     const { operation, target } = choice;
@@ -929,8 +1147,14 @@ export class JevDecisionEngine implements NavigatorDecisionEngine {
     if (operation === 'SELECT') {
       return { select_dropdown_option: { intent, index: target.index, text: target.optionText } };
     }
+    if (isCaptchaField(target, state.selectorMap)) return 'captcha field';
     const text = await this.fieldText(goal, target, state, signal);
-    return text === null ? null : { input_text: { intent, index: target.index, text } };
+    if (text === null) return 'no value for the field';
+    // typing what the field holds changes nothing: Jev took a filled field for one still to fill
+    if (target.value !== undefined && collapse(text, MAX_LABEL_LENGTH) === target.value) {
+      return 'field already holds that text';
+    }
+    return { input_text: { intent, index: target.index, text } };
   }
 
   private async fieldText(goal: string, target: Target, state: BrowserState, signal: AbortSignal) {

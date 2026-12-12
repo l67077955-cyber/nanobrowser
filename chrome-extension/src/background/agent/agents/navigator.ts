@@ -26,7 +26,7 @@ import {
 } from './errors';
 import { calcBranchPathHashSet } from '@src/background/browser/dom/views';
 import { type BrowserState, BrowserStateHistory, URLNotAllowedError } from '@src/background/browser/views';
-import { PendingClickTracker } from '../elementIdentity';
+import { PendingClickTracker, progressKey } from '../elementIdentity';
 import { writeAction } from '@src/background/browser/dom/writeActions';
 import { convertZodToJsonSchema, repairJsonString } from '@src/background/utils';
 import { HistoryTreeProcessor } from '@src/background/browser/dom/history/service';
@@ -44,15 +44,30 @@ const logger = createLogger('NavigatorAgent');
 /** actions that act on a page rather than read it: read-only mode never runs them, manual mode asks before each */
 export const PAGE_INPUT_ACTIONS = new Set([
   'click_element',
+  'click_at',
+  'drag',
   'input_text',
   'select_dropdown_option',
   'send_keys',
   'solve_captcha',
+  'answer_dialog',
 ]);
 
 /** What a page action would do, in words the user approves it by */
 export function describePageInput(actionName: string, args: unknown, selectorMap: Map<number, DOMElementNode>): string {
-  const input = (args ?? {}) as { index?: number; text?: string; keys?: string };
+  const input = (args ?? {}) as {
+    index?: number;
+    x?: number;
+    y?: number;
+    from_x?: number;
+    from_y?: number;
+    to_x?: number;
+    to_y?: number;
+    text?: string;
+    keys?: string;
+    accept?: boolean;
+    intent?: string;
+  };
   const node = typeof input.index === 'number' ? selectorMap.get(input.index) : undefined;
   const label = (node && elementLabel(node)) || t('act_confirm_desc_element', [String(input.index ?? '?')]);
   const text = input.text ?? '';
@@ -60,6 +75,13 @@ export function describePageInput(actionName: string, args: unknown, selectorMap
   switch (actionName) {
     case 'click_element':
       return t('act_confirm_desc_click', [label]);
+    case 'click_at':
+      return input.intent?.trim() || `Click at (${input.x?.toFixed(2) ?? '?'}, ${input.y?.toFixed(2) ?? '?'})`;
+    case 'drag':
+      return (
+        input.intent?.trim() ||
+        `Drag (${input.from_x?.toFixed(2) ?? '?'}, ${input.from_y?.toFixed(2) ?? '?'}) to (${input.to_x?.toFixed(2) ?? '?'}, ${input.to_y?.toFixed(2) ?? '?'})`
+      );
     case 'input_text':
       return t('act_confirm_desc_input', [shown, label]);
     case 'select_dropdown_option':
@@ -68,6 +90,8 @@ export function describePageInput(actionName: string, args: unknown, selectorMap
       return t('act_confirm_desc_keys', [input.keys ?? '']);
     case 'solve_captcha':
       return t('act_confirm_desc_captcha', [label]);
+    case 'answer_dialog':
+      return t('act_confirm_desc_dialog', [input.accept ? 'Accept' : 'Dismiss', input.intent ?? '']);
     default:
       return actionName;
   }
@@ -333,14 +357,11 @@ const REPEAT_LIMIT = 2;
 /** How often they may run at all: beyond this they are refused and the plan is made again */
 export const STUCK_LIMIT = 3;
 
-/** Page text without the numbers outside element indices: a countdown ticking on it does not make it another page */
-export function withoutTicking(text: string): string {
-  return text.replace(/(^|[^[\d])\d+(?![\d\]])/g, '$1#');
-}
+export { withoutTicking } from '../elementIdentity';
 
 /** Counts identical actions taken on an identical page: the mark of a model going round in circles */
 export class RepeatedActionTracker {
-  private counts = new Map<string, number>();
+  private recent: string[] = [];
 
   private key(actions: Record<string, unknown>[], page: string): string {
     // the intent is free text the model rewords from step to step,
@@ -354,20 +375,29 @@ export class RepeatedActionTracker {
 
   /** @returns how often these actions already ran on this page */
   count(actions: Record<string, unknown>[], page: string): number {
-    return this.counts.get(this.key(actions, page)) ?? 0;
+    if (actions.some(a => 'solve_captcha' in a || 'ask_user' in a)) return 0;
+    const key = this.key(actions, page);
+    return this.recent.filter(entry => entry === key).length;
   }
 
   /** @returns a note for the model once the actions have been repeated too often on this page, else null */
   record(actions: Record<string, unknown>[], page: string): string | null {
+    // Asking the user brings in fresh input, and solve_captcha has its own per-page limit in ActionBuilder
+    if (actions.some(a => 'ask_user' in a)) {
+      this.reset();
+      return null;
+    }
+    if (actions.some(a => 'solve_captcha' in a)) return null;
     const key = this.key(actions, page);
-    const count = (this.counts.get(key) ?? 0) + 1;
-    this.counts.set(key, count);
+    this.recent.push(key);
+    if (this.recent.length > 6) this.recent.shift();
+    const count = this.recent.filter(entry => entry === key).length;
     if (count < REPEAT_LIMIT) return null;
-    return `Warning: this exact action has now been taken ${count} times on this same page and the page did not change, so repeating it again will not help. Do something different: type into a text field with input_text directly (no click needed first), press Enter with send_keys, close a dropdown or popup that covers the page with send_keys Escape, use another element, or call done and explain what is blocking you.`;
+    return `This action was taken ${count} times from the same observed state. Check the latest result before continuing. If nothing changed, try another approach. Do not submit a request twice.`;
   }
 
   reset(): void {
-    this.counts.clear();
+    this.recent = [];
   }
 }
 
@@ -386,14 +416,6 @@ export function clickTargets(
   selectorMap: Map<number, DOMElementNode>,
   url: string,
 ): ClickTarget[] {
-  let page = url;
-  try {
-    const parsed = new URL(url);
-    // a hash-routed app shows its pages under one path: the hash tells them apart, the query still does not
-    page = parsed.origin + parsed.pathname + parsed.hash;
-  } catch {
-    // not a full address: as it is
-  }
   const targets: ClickTarget[] = [];
   for (const action of actions) {
     const index = (action.click_element as { index?: number } | undefined)?.index;
@@ -401,11 +423,7 @@ export function clickTargets(
     if (!node) continue;
     const label = String(node);
     const reads = label.replace(/^\[\d+\]\s*/, '');
-    const keys = [`${page}|x|${node.xpath}`];
-    // an element with nothing to read is known by its place alone; one that reads the same is the same element
-    // only where the page has the same shape around it (a list item that moved), not every "OK" in every dialog
-    const shape = (node.xpath ?? '').replace(/\[\d+\]/g, '');
-    if (reads !== `<${node.tagName}>`) keys.push(`${page}|l|${shape}|${reads}|${node.attributes.href ?? ''}`);
+    const keys = [JSON.stringify([url, node.attributes.href || node.xpath, reads, node.attributes.id])];
     targets.push({ label, keys });
   }
   return targets;
@@ -431,6 +449,9 @@ export class FailedClickTracker {
       for (const target of this.pending) {
         for (const key of target.keys) this.failures.set(key, (this.failures.get(key) ?? 0) + 1);
       }
+    }
+    if (/^\W*success/i.test(evaluation?.trim() ?? '')) {
+      for (const target of this.pending) for (const key of target.keys) this.failures.delete(key);
     }
     this.pending = [];
   }
@@ -712,10 +733,10 @@ export class NavigatorAgent extends BaseAgent<z.ZodType, NavigatorResult> {
       const actStarted = performance.now();
       // the mark on a control whose request is still on its way grows older with every step
       this.pendingClicks.age();
-      const pageKey = `${currentState.url}\n${currentState.scrollY}\n${withoutTicking(pageText)}`;
+      const pageKey = progressKey(currentState, pageText);
       const ranBefore = this.repeats.count(actions, pageKey);
       this.failedClicks.judge(modelOutput.current_state?.evaluation_previous_goal);
-      const targets = clickTargets(actions, currentState.selectorMap, currentState.url);
+      const targets = clickTargets(actions, currentState.selectorMap, pageKey);
       const refusal = this.failedClicks.refusal(targets);
       const stuck = ranBefore >= STUCK_LIMIT || refusal !== null;
       if (refusal) {
@@ -733,18 +754,21 @@ export class NavigatorAgent extends BaseAgent<z.ZodType, NavigatorResult> {
           }),
         ];
       } else {
-        this.failedClicks.remember(targets);
         actionResults = await this.doMultiAction(actions, currentState);
+        if (actions.length === 1 && actionResults[0] && !actionResults[0].error && !actionResults[0].pending) {
+          this.failedClicks.remember(targets);
+        }
       }
       const actMs = Math.round(performance.now() - actStarted);
       logger.info(
         `⏱ step ${this.context.nSteps + 1}: observe ${observeMs}ms, decide ${decisionMs}ms (${engineResult.decision ? this.decisionEngine?.name : this.modelName}), act ${actMs}ms`,
       );
-      this.decisionEngine?.observeStep(actions, actionResults, currentState);
+      if (!stuck) this.decisionEngine?.observeStep(actions, actionResults, currentState);
       // logger.info('Action results', JSON.stringify(actionResults, null, 2));
 
       // goes into memory with the results, so the navigator and the planner both read it
-      const repeatNote = stuck ? null : this.repeats.record(actions, pageKey);
+      const incomplete = actionResults.length !== actions.length || actionResults.some(result => result.pending);
+      const repeatNote = stuck || incomplete ? null : this.repeats.record(actions, pageKey);
       if (repeatNote) logger.warning(repeatNote);
       const cutShort = this.cutShort;
       this.context.actionResults = repeatNote
@@ -889,7 +913,7 @@ export class NavigatorAgent extends BaseAgent<z.ZodType, NavigatorResult> {
     inputMessages: BaseMessage[],
     signal: AbortSignal,
   ): Promise<{ engineResult: EngineResult; modelOutput: NavigatorAgent['ModelOutput'] }> {
-    if (!this.decisionEngine) {
+    if (!this.decisionEngine || this.context.browserContext.hasOpenDialog) {
       return { engineResult: { decision: null }, modelOutput: await this.invoke(inputMessages, signal) };
     }
     const started = performance.now();
@@ -1065,6 +1089,12 @@ export class NavigatorAgent extends BaseAgent<z.ZodType, NavigatorResult> {
           throw new Error(`Action ${actionName} not exists`);
         }
 
+        if (browserContext.hasOpenDialog && !['answer_dialog', 'ask_user', 'done'].includes(actionName)) {
+          results.push(
+            new ActionResult({ error: 'Answer the open dialog with answer_dialog first.', includeInMemory: true }),
+          );
+          break;
+        }
         const indexArg = actionInstance.getIndexArg(actionArgs);
         if (i > 0 && indexArg !== null) {
           const newState = await browserContext.getState(this.context.options.useVision);
@@ -1133,7 +1163,16 @@ export class NavigatorAgent extends BaseAgent<z.ZodType, NavigatorResult> {
         const target = indexArg !== null ? describeTarget(browserState.selectorMap.get(indexArg)) : '';
         logger.info(`▶ ${actionsForLog([action], browserState.selectorMap)}${target ? ` on ${target}` : ''}`);
         const actionStarted = performance.now();
-        const result = await actionInstance.call(actionArgs);
+        if (actionName === 'capture_region') {
+          if (i > 0) break;
+          this.context.observedScreenshot = browserState.screenshot;
+        }
+        let result: ActionResult;
+        try {
+          result = await actionInstance.call(actionArgs);
+        } finally {
+          this.context.observedScreenshot = null;
+        }
         if (result === undefined) {
           throw new Error(`Action ${actionName} returned undefined`);
         }
@@ -1164,7 +1203,7 @@ export class NavigatorAgent extends BaseAgent<z.ZodType, NavigatorResult> {
           return results;
         }
         // actions planned before the user's reply may no longer be what they want
-        if (actionName === 'ask_user') break;
+        if (['ask_user', 'answer_dialog', 'capture_region'].includes(actionName) || browserContext.hasOpenDialog) break;
         // nothing runs after the navigator says it is finished
         if (result.isDone) break;
         // the rest was planned on this one working (typing then sending): don't send an empty box

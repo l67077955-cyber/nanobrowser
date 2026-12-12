@@ -87,6 +87,43 @@ export const clickElementActionSchema: ActionSchema = {
   }),
 };
 
+export const captureRegionActionSchema: ActionSchema = {
+  name: 'capture_region',
+  description:
+    'Only when the user asks for a screenshot: save the visible image or region as PNG. Use alone, with normalized edges from the top left. For the viewport use 0,0,1,1. Scroll first if needed.',
+  schema: z.object({
+    intent: z.string().default(''),
+    left: z.number().min(0).max(1),
+    top: z.number().min(0).max(1),
+    right: z.number().min(0).max(1),
+    bottom: z.number().min(0).max(1),
+  }),
+};
+
+export const clickAtActionSchema: ActionSchema = {
+  name: 'click_at',
+  description:
+    'Click at normalized (x, y) viewport coordinates (0.0 to 1.0 from top-left) when the target has no element index, such as a canvas (Figma, map, drawing board), unindexed icon, or arbitrary region',
+  schema: z.object({
+    intent: z.string().default('').describe('purpose of this action'),
+    x: z.number().min(0).max(1).describe('horizontal position as a fraction of viewport width (0.0 left to 1.0 right)'),
+    y: z.number().min(0).max(1).describe('vertical position as a fraction of viewport height (0.0 top to 1.0 bottom)'),
+  }),
+};
+
+export const dragActionSchema: ActionSchema = {
+  name: 'drag',
+  description:
+    'Press and drag between two normalized (x, y) viewport coordinates (0.0 to 1.0 from top-left) — e.g. to draw on a canvas, move a slider, or drag-and-drop',
+  schema: z.object({
+    intent: z.string().default('').describe('purpose of this action'),
+    from_x: z.number().min(0).max(1).describe('start horizontal position (0.0 to 1.0)'),
+    from_y: z.number().min(0).max(1).describe('start vertical position (0.0 to 1.0)'),
+    to_x: z.number().min(0).max(1).describe('end horizontal position (0.0 to 1.0)'),
+    to_y: z.number().min(0).max(1).describe('end vertical position (0.0 to 1.0)'),
+  }),
+};
+
 export const inputTextActionSchema: ActionSchema = {
   name: 'input_text',
   description:
@@ -260,6 +297,17 @@ export const sendKeysActionSchema: ActionSchema = {
   schema: z.object({
     intent: z.string().default('').describe('purpose of this action'),
     keys: z.string().describe('keys to send'),
+  }),
+};
+
+export const answerDialogActionSchema: ActionSchema = {
+  name: 'answer_dialog',
+  description:
+    "Answer the confirm or prompt box the page opened (the browser's own box, not part of the page), which blocks the page until it is answered: accept it (OK), or dismiss it (Cancel). A prompt takes the text to answer with",
+  schema: z.object({
+    intent: z.string().default('').describe('purpose of this action'),
+    accept: z.boolean().describe('true for OK, false for Cancel'),
+    text: z.string().optional().describe('the answer a prompt box asks for'),
   }),
 };
 

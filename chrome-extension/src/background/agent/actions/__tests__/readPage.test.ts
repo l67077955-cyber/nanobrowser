@@ -5,8 +5,14 @@ import { ActionBuilder } from '../builder';
 
 vi.mock('@extension/i18n', () => ({ t: (key: string, args: string[] = []) => [key, ...args].join(' ') }));
 
-function setup(text: string) {
-  const page = { getPageText: vi.fn(async () => ({ title: 'Ten heuristics', url: 'https://example.com/a', text })) };
+function setup(text: string | Error) {
+  const page = {
+    tabId: 7,
+    getPageText: vi.fn(async () => {
+      if (text instanceof Error) throw text;
+      return { title: 'Ten heuristics', url: 'https://example.com/a', text };
+    }),
+  };
   const context = {
     emitEvent: vi.fn(),
     options: { useVision: false },
@@ -40,6 +46,14 @@ describe('read_page', () => {
     const second = await setup(text).call({ offset: 15000 });
     expect(second.extractedContent).toContain('characters 15000-20000 of 20000');
     expect(second.extractedContent).toContain('bbbbb');
+  });
+
+  it('keeps the agent on the tab when the page does not answer', async () => {
+    const result = await setup(new Error('The page did not answer within 10 seconds')).call({});
+    expect(result.includeInMemory).toBe(true);
+    expect(result.error).toContain('did not answer within 10 seconds');
+    expect(result.error).toContain('still the same tab (7)');
+    expect(result.error).toContain('do not switch tabs');
   });
 
   it('says so when there is nothing left to read', async () => {

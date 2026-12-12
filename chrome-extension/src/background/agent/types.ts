@@ -64,6 +64,9 @@ export class AgentContext {
   trace?: { event(event: AgentEvent): void };
   /** element indices as the deciding model saw them; actions resolve their index here, not in a re-read DOM */
   observedSelectorMap: Map<number, DOMElementNode> | null;
+  observedScreenshot?: string | null;
+  captureRequested?: () => boolean;
+  sendCapture?: (dataUrl: string, filename: string) => void;
   private pendingConfirmation: ((approved: boolean) => void) | null;
   private pendingQuestion: ((answer: string | null) => void) | null = null;
   /** the input fields the waiting question asks values for, as they were on the page it was asked on */

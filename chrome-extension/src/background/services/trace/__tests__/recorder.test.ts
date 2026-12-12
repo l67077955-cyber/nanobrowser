@@ -134,6 +134,31 @@ describe('TraceRecorder', () => {
     expect(blobValue(blobs, http?.kind === 'http' ? http.response : undefined)).toEqual({ answers: { op: 'CLICK' } });
   });
 
+  it('leaves screenshots out of Jev requests unless they are wanted', async () => {
+    const { store, blobs } = memoryStore();
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify({ answers: {} }), { status: 200 }),
+    ) as unknown as typeof fetch;
+    const recorder = new TraceRecorder('chat-1', { store, fetchImpl });
+    const raw = 'B'.repeat(4096);
+    await recorder.fetch('https://openrouter.ai/api/alpha/decisions', {
+      method: 'POST',
+      body: JSON.stringify({
+        state: [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${raw}` } }, { page: {} }],
+      }),
+    });
+    await recorder.fetch('https://api.typesafe.ai/v1/systemone', {
+      method: 'POST',
+      body: JSON.stringify({
+        assets: { screenshot: { type: 'image', format: 'jpeg', data_base64: raw } },
+        state: { screenshot: 'screenshot' },
+      }),
+    });
+    await recorder.flush();
+    expect(JSON.stringify(blobs)).not.toContain('BBBB');
+    expect(JSON.stringify(blobs)).toContain('left out of the trace');
+  });
+
   it('records a request that failed and lets the error through', async () => {
     const { store, entries } = memoryStore();
     const fetchImpl = vi.fn(async () => {

@@ -141,7 +141,8 @@ function brokenInvariant(context: BrowserContextType, transports: FakeTransport[
   for (const tr of transports) {
     if (tr.closed || tr.dead) continue;
     const owners = pages.filter(([, page]) => page._browser?.transport === tr).length;
-    if (owners !== 1) return `transport #${tr.id} of tab ${tr.tabId} is open and has ${owners} owners (leaked attachment)`;
+    if (owners !== 1)
+      return `transport #${tr.id} of tab ${tr.tabId} is open and has ${owners} owners (leaked attachment)`;
   }
   for (const tabId of TABS) {
     const live = transports.filter(tr => tr.tabId === tabId && !tr.closed && !tr.dead).length;
@@ -197,7 +198,10 @@ describe('BrowserContext attach lifecycle (random interleavings)', () => {
           history.push('cleanup');
           await settle(context.cleanup());
           expect((context as unknown as Internals)._attachedPages.size, `cleanup left pages: ${where()}`).toBe(0);
-          expect(w.transports.every(tr => tr.closed || tr.dead), `cleanup left transports open: ${where()}`).toBe(true);
+          expect(
+            w.transports.every(tr => tr.closed || tr.dead),
+            `cleanup left transports open: ${where()}`,
+          ).toBe(true);
           expect(context.currentTabId, `cleanup kept a current tab: ${where()}`).toBeNull();
         } else {
           const tabId = TABS[int(rnd, 0, TABS.length - 1)];
@@ -273,14 +277,19 @@ describe('BrowserContext attach lifecycle (random interleavings)', () => {
       // the current tab: nothing, or a tab that was switched to; and its page is there unless its debugger was forgotten
       const current = context.currentTabId;
       if (current !== null) {
-        expect(succeeded.has(current), `current tab ${current} was never switched to successfully: ${where()}`).toBe(true);
+        expect(succeeded.has(current), `current tab ${current} was never switched to successfully: ${where()}`).toBe(
+          true,
+        );
         if (!forgotten.has(current)) {
-          expect(internals._attachedPages.has(current), `current tab ${current} has no live page: ${where()}`).toBe(true);
+          expect(internals._attachedPages.has(current), `current tab ${current} has no live page: ${where()}`).toBe(
+            true,
+          );
         }
       }
       if (!sawCleanup && !forgotten.size) {
         // nothing ever clears a page: every tab switched to successfully is attached
-        for (const t of succeeded) expect(internals._attachedPages.has(t), `tab ${t} lost its page: ${where()}`).toBe(true);
+        for (const t of succeeded)
+          expect(internals._attachedPages.has(t), `tab ${t} lost its page: ${where()}`).toBe(true);
       }
 
       // cleanup at the end leaves nothing behind
@@ -288,7 +297,10 @@ describe('BrowserContext attach lifecycle (random interleavings)', () => {
       expect(internals._attachedPages.size, `pages left after cleanup: ${where()}`).toBe(0);
       expect(context.currentTabId, where()).toBeNull();
       const open = w.transports.filter(tr => !tr.closed && !tr.dead);
-      expect(open.map(tr => tr.id), `transports open after cleanup: ${where()}`).toEqual([]);
+      expect(
+        open.map(tr => tr.id),
+        `transports open after cleanup: ${where()}`,
+      ).toEqual([]);
     }
   }, 60_000);
 
@@ -338,7 +350,10 @@ describe('BrowserContext attach lifecycle (random interleavings)', () => {
         const tabId = TABS[int(rnd, 0, TABS.length - 1)];
         history.push(`switch(${tabId})`);
         let done = false;
-        const p = context.switchTab(tabId).catch(() => {}).finally(() => (done = true));
+        const p = context
+          .switchTab(tabId)
+          .catch(() => {})
+          .finally(() => (done = true));
         while (!done) {
           w.releaseOne();
           await tick();
@@ -411,7 +426,8 @@ describe('Page screenshot style cleanup (random failures and timeouts)', () => {
       const shotMode = (['ok', 'fail', 'hang-then-ok', 'hang-then-fail'] as const)[int(rnd, 0, 3)];
       const withMarkWrapper = rnd() < 0.5; // through the model's path (5 s timeout) or the plain call
       const trace: string[] = [];
-      const where = () => `seed=${seed} trace=${trace.join("|")} inject=${injectMode} shot=${shotMode} viaModelPath=${withMarkWrapper}`;
+      const where = () =>
+        `seed=${seed} trace=${trace.join('|')} inject=${injectMode} shot=${shotMode} viaModelPath=${withMarkWrapper}`;
 
       const release: (() => void)[] = [];
       const evaluate = vi.fn(async (fn: (...a: unknown[]) => unknown, ...args: unknown[]) => {
@@ -453,7 +469,7 @@ describe('Page screenshot style cleanup (random failures and timeouts)', () => {
       }
       await watched;
       await vi.advanceTimersByTimeAsync(10);
-      expect(outcome, where()).toBe("settled");
+      expect(outcome, where()).toBe('settled');
       expect(styles.has(STYLE_ID), `style left injected: ${where()}`).toBe(false);
     }
   }, 60_000);

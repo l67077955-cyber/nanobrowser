@@ -51,6 +51,9 @@ const SCRIPT_TIMEOUT_MS = 10000;
  */
 const SIDE_SCRIPT_TIMEOUT_MS = 2000;
 
+/** How long loadLazyContent scrolls: well inside SCRIPT_TIMEOUT_MS, so it is done and has scrolled back in time */
+const LAZY_LOAD_BUDGET_MS = 5000;
+
 function inTime<T>(work: Promise<T>, timeoutMs = SCRIPT_TIMEOUT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
@@ -636,22 +639,29 @@ export async function getPageText(tabId: number): Promise<{ title: string; url: 
 
 /**
  * Scroll down through the page a screen at a time, so that what loads as it comes into view (deal grids,
- * comments, product lists) is in the page before its text is read; stops at the bottom or after a few screens,
- * and leaves the page where it was.
+ * comments, product lists) is in the page before its text is read; stops at the bottom, after a few screens or
+ * once its time is up, and leaves the page where it was.
+ *
+ * A tab behind the user's is not scrolled at all: it is not painted, so nothing loads as it comes into view, and
+ * its timers run a second late or more. Scrolling it outlasted the script's timeout, and the page was left
+ * scrolled far down, which the agent then took for another page.
  */
 export async function loadLazyContent(tabId: number): Promise<void> {
   await inTime(
     chrome.scripting.executeScript({
       injectImmediately: true,
       target: { tabId },
-      func: async () => {
+      args: [LAZY_LOAD_BUDGET_MS],
+      func: async (budgetMs: number) => {
+        if (document.hidden) return;
         const MAX_SCREENS = 8;
         const PAUSE_MS = 300;
+        const started = Date.now();
         const pause = () => new Promise(resolve => setTimeout(resolve, PAUSE_MS));
         const start = window.scrollY;
         const bottom = () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
         let moved = false;
-        for (let screen = 0; screen < MAX_SCREENS; screen++) {
+        for (let screen = 0; screen < MAX_SCREENS && Date.now() - started < budgetMs; screen++) {
           if (bottom()) {
             // the page may still grow once the bottom came into view
             const height = document.documentElement.scrollHeight;

@@ -49,12 +49,17 @@ abstract class BasePrompt {
    * @returns HumanMessage from LangChain
    */
   async buildBrowserStateUserMessage(context: AgentContext): Promise<HumanMessage> {
+    // a popup the page opened on its own since the last action: the agent goes on in it
+    const opened = await context.browserContext.followOpenedTab().catch(() => null);
     const browserState = await context.browserContext.getState(context.options.useVision);
     // toasts and field hints that came and went since the last action, which the page no longer shows
-    const notices = await context.browserContext
-      .getCurrentPage()
-      .then(page => page.takeNotices())
-      .catch(() => null);
+    const page = await context.browserContext.getCurrentPage().catch(() => null);
+    const notices = page ? await page.takeNotices().catch(() => null) : null;
+    // until it is answered, the page behind it does nothing: clicks and reads of it fail or time out
+    const dialog = page?.openDialog;
+    const dialogNote = dialog
+      ? `The page has a ${dialog.type} box open, which blocks it until answered with answer_dialog: ${wrapUntrustedContent(dialog.message)}\n`
+      : '';
     const rawElementsText = browserState.elementTree.clickableElementsToString(context.options.includeAttributes);
 
     let formattedElementsText = '';
@@ -67,7 +72,7 @@ abstract class BasePrompt {
       formattedElementsText =
         'The page in this tab could not be read: it failed to load (the browser shows its own error page), is still loading, or cannot be accessed. There is nothing to click here. Wait and look again if it may still be loading; otherwise go to another URL or go back, and do not keep retrying an address that fails to load.';
     } else {
-      formattedElementsText = 'empty page';
+      formattedElementsText = dialog ? 'Page contents unavailable until the dialog is answered.' : 'empty page';
     }
 
     let stepInfoDescription = '';
@@ -105,7 +110,7 @@ Other available tabs:
   ${otherTabs.join('\n')}
 Interactive elements from top layer of the current page inside the viewport:
 ${formattedElementsText}
-${notices ? `Messages the page showed briefly since the last action (they may be gone now): ${wrapUntrustedContent(notices)}\n` : ''}${stepInfoDescription}
+${opened ? `${opened}\n` : ''}${dialogNote}${notices ? `Messages the page showed briefly since the last action (they may be gone now): ${wrapUntrustedContent(notices)}\n` : ''}${stepInfoDescription}
 ${actionResultsDescription}
 `;
 

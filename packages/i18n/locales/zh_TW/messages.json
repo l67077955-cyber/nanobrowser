@@ -1264,6 +1264,19 @@
       }
     }
   },
+  "act_confirm_desc_dialog": {
+    "message": "$ANSWER$ the page's box ($INTENT$)",
+    "placeholders": {
+      "answer": {
+        "content": "$1",
+        "example": "Accept"
+      },
+      "intent": {
+        "content": "$2",
+        "example": "confirm deleting the draft"
+      }
+    }
+  },
   "act_confirm_desc_captcha": {
     "message": "Fill in the captcha at “$LABEL$”",
     "placeholders": {

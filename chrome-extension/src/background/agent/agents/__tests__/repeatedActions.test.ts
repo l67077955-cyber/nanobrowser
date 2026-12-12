@@ -4,6 +4,15 @@ import { RepeatedActionTracker, withoutTicking } from '../navigator';
 const click = (intent: string) => [{ click_element: { intent, index: 1 } }];
 
 describe('RepeatedActionTracker', () => {
+  it('keeps changing quantities, page numbers and dates distinct', () => {
+    const tracker = new RepeatedActionTracker();
+    for (let quantity = 1; quantity <= 8; quantity++) {
+      expect(tracker.record(click('add'), withoutTicking(`Quantity ${quantity}`))).toBeNull();
+    }
+    expect(withoutTicking('Page 2, 2026-12-12')).toBe('Page 2, 2026-12-12');
+    expect(tracker.count(click('add'), 'Quantity 1')).toBe(0);
+  });
+
   it('warns on the second identical action on an unchanged page, however the intent is worded', () => {
     const tracker = new RepeatedActionTracker();
     expect(tracker.record(click('Focus the search box'), 'page A')).toBeNull();
@@ -57,5 +66,18 @@ describe('RepeatedActionTracker', () => {
     );
     expect(notes[1]).toContain('2 times');
     expect(withoutTicking('[10]<b>12 left')).toBe('[10]<b># left');
+  });
+
+  it('leaves solve_captcha to its own limit and resets after ask_user', () => {
+    const tracker = new RepeatedActionTracker();
+    const solve = [{ solve_captcha: { index: 13 } }];
+    expect(tracker.record(solve, 'login')).toBeNull();
+    expect(tracker.record(solve, 'login')).toBeNull();
+    expect(tracker.count(solve, 'login')).toBe(0);
+
+    tracker.record(click('retry'), 'error');
+    expect(tracker.count(click('retry'), 'error')).toBe(1);
+    expect(tracker.record([{ ask_user: { question: 'Captcha?' } }], 'login')).toBeNull();
+    expect(tracker.count(click('retry'), 'error')).toBe(0);
   });
 });

@@ -11,6 +11,7 @@ import type { Browser } from 'puppeteer-core/lib/esm/puppeteer/api/Browser.js';
 import type { Page as PuppeteerPage } from 'puppeteer-core/lib/esm/puppeteer/api/Page.js';
 import type { ElementHandle } from 'puppeteer-core/lib/esm/puppeteer/api/ElementHandle.js';
 import type { Frame } from 'puppeteer-core/lib/esm/puppeteer/api/Frame.js';
+import type { Dialog } from 'puppeteer-core/lib/esm/puppeteer/api/Dialog.js';
 import {
   getClickableElements as _getClickableElements,
   removeHighlights as _removeHighlights,
@@ -40,6 +41,10 @@ const logger = createLogger('Page');
 // Attributes that say what an element is; if one differs at action time, the locator found a different element.
 // ids are left out because many sites regenerate them on every render.
 const CLICK_TIMEOUT = 'Click timeout';
+
+function viewportPixel(ratio: number, size: number): number {
+  return Math.max(0, Math.min(size - 1, Math.round(ratio * size)));
+}
 /** How long a click that changed nothing yet is watched for a late change before it is reported as doing nothing */
 const CLICK_SETTLE_MS = 2500;
 // The default waits for the load event, which one stalled image or script holds back for the full 30 s
@@ -52,7 +57,7 @@ const SCREENSHOT_TIMEOUT_MS = 5000;
 const PROTOCOL_TIMEOUT_MS = 30_000;
 
 // What sites call their captcha image in its id, class, alt, title or address
-const CAPTCHA_HINT = 'captcha|kaptcha|verif|valid|v_?code|check_?code|auth_?code|img_?code|rand|yzm|验证码';
+const CAPTCHA_HINT = 'captcha|kaptcha|verif|valid|v_?code|check_?code|auth_?code|img_?code|rand|yzm|验证码|驗證碼';
 // enlarged to about this height: small coloured or thin characters are misread at their own size
 const CAPTCHA_TARGET_HEIGHT = 160;
 
@@ -300,6 +305,7 @@ export default class Page {
       // Add anti-detection scripts: the tab may die right after the connect, and this is part of the attach
       await this._addAntiDetectionScripts();
       await this.watchNotices(page);
+      await this.emulateFocus();
     } catch (error) {
       // the debugger is attached to the tab by now, and no one else would ever detach it: every later try
       // would fail with "Another debugger is already attached"
@@ -320,6 +326,8 @@ export default class Page {
   private _noticesReadAt = Date.now();
   /** Messages of the page's alert/confirm boxes, which are not in the document */
   private _dialogNotices: PageNotice[] = [];
+  /** a confirm or prompt box the page opened and nobody has answered yet */
+  private _openDialog: Dialog | null = null;
 
   /** Write down the messages the page shows only for a moment (see notices.ts), in every document from now on */
   private async watchNotices(page: PuppeteerPage): Promise<void> {
@@ -330,10 +338,40 @@ export default class Page {
       logger.debug('Could not watch the page for notices:', error);
     }
     page.on('dialog', dialog => {
-      this._dialogNotices.push({ t: Date.now(), text: `${dialog.type()} box: ${dialog.message()}` });
-      // an alert only says something: close it, or the page stays stuck behind it; a confirm is left to answer
-      if (dialog.type() === 'alert') dialog.accept().catch(() => {});
+      const type = dialog.type();
+      // an alert only says something, and leaving the page is what the agent did: both are answered at once,
+      // or the page stays stuck behind the box
+      if (type === 'alert' || type === 'beforeunload') {
+        this._dialogNotices.push({ t: Date.now(), text: `${type} box: ${dialog.message()}` });
+        dialog.accept().catch(() => {});
+        return;
+      }
+      // a confirm or prompt asks something: it blocks the page until the agent answers it with answer_dialog
+      this._openDialog = dialog;
+      this._dialogNotices.push({
+        t: Date.now(),
+        text: `${type} box: ${dialog.message()} (it blocks the page until answered with answer_dialog)`,
+      });
     });
+  }
+
+  /** The confirm or prompt box the page has open, which blocks the page until it is answered; null when none */
+  get openDialog(): { type: string; message: string } | null {
+    const dialog = this._openDialog;
+    return dialog ? { type: dialog.type(), message: dialog.message() } : null;
+  }
+
+  /**
+   * Answer the confirm or prompt box the page has open: accept it (with the text a prompt asks for) or dismiss it.
+   * @returns the box that was answered, or null when none was open
+   */
+  async answerDialog(accept: boolean, text?: string): Promise<{ type: string; message: string } | null> {
+    const dialog = this._openDialog;
+    if (!dialog) return null;
+    this._openDialog = null;
+    if (accept) await dialog.accept(text);
+    else await dialog.dismiss();
+    return { type: dialog.type(), message: dialog.message() };
   }
 
   /**
@@ -344,19 +382,18 @@ export default class Page {
     const page = this._puppeteerPage;
     if (!page) return null;
     const since = this._noticesReadAt;
+    const frames = this._openDialog ? [] : page.frames();
     const read = Promise.all(
-      page
-        .frames()
-        .map(frame =>
-          frame
-            .evaluate(
-              (key, since) =>
-                ((window as unknown as Record<string, PageNotice[] | undefined>)[key] ?? []).filter(n => n.t > since),
-              NOTICES_KEY,
-              since,
-            )
-            .catch(() => [] as PageNotice[]),
-        ),
+      frames.map(frame =>
+        frame
+          .evaluate(
+            (key, since) =>
+              ((window as unknown as Record<string, PageNotice[] | undefined>)[key] ?? []).filter(n => n.t > since),
+            NOTICES_KEY,
+            since,
+          )
+          .catch(() => [] as PageNotice[]),
+      ),
     );
     const timeout = new Promise<PageNotice[][]>(resolve => setTimeout(() => resolve([]), 1000));
     const notices = [...(await Promise.race([read, timeout])).flat(), ...this._dialogNotices.filter(n => n.t > since)];
@@ -383,6 +420,28 @@ export default class Page {
         chrome.debugger
           .sendCommand({ tabId: this._tabId }, 'Page.setWebLifecycleState', { state: 'active' })
           .catch(error => logger.debug('Could not wake the tab:', error)),
+        timeout,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * A tab behind the user's has no focus, and the browser drops the keys sent to it: Enter, Escape and the
+   * arrows the agent pressed there reached no page, and send_keys still reported them sent. The page is made
+   * to have focus, as the tab in front does.
+   */
+  private async emulateFocus(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>(resolve => {
+      timer = setTimeout(resolve, 2000);
+    });
+    try {
+      await Promise.race([
+        chrome.debugger
+          .sendCommand({ tabId: this._tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: true })
+          .catch(error => logger.debug('Could not give the tab focus:', error)),
         timeout,
       ]);
     } finally {
@@ -439,6 +498,7 @@ export default class Page {
       } finally {
         this._browser = null;
         this._puppeteerPage = null;
+        this._openDialog = null;
         // reset the state
         this._state = build_initial_state(this._tabId);
       }
@@ -449,11 +509,12 @@ export default class Page {
   forgetPuppeteer(): void {
     this._browser = null;
     this._puppeteerPage = null;
+    this._openDialog = null;
     this._state = build_initial_state(this._tabId);
   }
 
   async removeHighlight(): Promise<void> {
-    if (this._config.displayHighlights && this._validWebPage) {
+    if (!this._openDialog && this._config.displayHighlights && this._validWebPage) {
       await _removeHighlights(this._tabId);
     }
   }
@@ -473,7 +534,7 @@ export default class Page {
 
   /** Takes the agent's mark off the page, when the task is over */
   async clearAgentMark(): Promise<void> {
-    if (!this._puppeteerPage || !this._validWebPage) return;
+    if (this._openDialog || !this._puppeteerPage || !this._validWebPage) return;
     await this._puppeteerPage.evaluate(removeAgentMark, AGENT_MARK_ID).catch(() => {});
   }
 
@@ -647,15 +708,18 @@ export default class Page {
   }
 
   getCachedState(): PageState | null {
+    if (this._openDialog) return build_initial_state(this._tabId, this._state.url, this._state.title);
     return this._cachedState;
   }
 
   async getState(useVision = false, cacheClickableElementsHashes = false): Promise<PageState> {
+    if (this._openDialog) return this.getCachedState()!;
     if (!this._validWebPage) {
       // return the initial state
       return build_initial_state(this._tabId);
     }
     await this.waitForPageAndFramesLoad();
+    if (this._openDialog) return this.getCachedState()!;
     const updatedState = await this._updateState(useVision);
 
     // Find out which elements are new
@@ -1181,7 +1245,7 @@ export default class Page {
         }
       }
     }
-    if (before) await this.waitForTextChange(before);
+    if (before && !this._openDialog) await this.waitForTextChange(before);
   }
 
   /** Wait until the page's text differs from `before` and then holds still for a moment, at most CLICK_SETTLE_MS */
@@ -1610,23 +1674,25 @@ export default class Page {
           const [x, y] = center(candidate);
           return Math.hypot(x - fieldX, y - fieldY);
         };
-        const hinted = (candidate: Element) => {
+        const candidateText = (candidate: Element) => {
           const src = candidate.getAttribute('src') ?? '';
-          return hint.test(
-            [
-              candidate.id,
-              candidate.getAttribute('class'),
-              candidate.getAttribute('alt'),
-              candidate.getAttribute('title'),
-              src.startsWith('data:') ? '' : src,
-            ].join(' '),
-          );
+          return [
+            candidate.id,
+            candidate.getAttribute('class'),
+            candidate.getAttribute('alt'),
+            candidate.getAttribute('title'),
+            src.startsWith('data:') ? '' : src,
+          ].join(' ');
         };
+        // Audio and reload buttons beside the picture often carry "captcha" in their id or alt
+        const isControlIcon = (candidate: Element) =>
+          /audio|speak|sound|voice|refresh|reload|语音|語音|声音|聲音/i.test(candidateText(candidate));
+        const hinted = (candidate: Element) => hint.test(candidateText(candidate));
         // The captcha sits in the same row or group as its field: widen the search one ancestor at a time and
         // stop at the first level that has a candidate, so a logo elsewhere in the form is not taken for it.
         let scope = el.parentElement;
         for (let depth = 0; scope && depth < 6; depth++, scope = scope.parentElement) {
-          const near = pictures(scope).filter(candidate => distance(candidate) <= 600);
+          const near = pictures(scope).filter(candidate => distance(candidate) <= 600 && !isControlIcon(candidate));
           if (near.length > 0) {
             return near.sort((a, b) => Number(hinted(b)) - Number(hinted(a)) || distance(a) - distance(b))[0];
           }
@@ -2078,7 +2144,7 @@ export default class Page {
     this.clickPending = false;
     const probe: { before?: PageProbe } = {};
     const result = await this.performClick(useVision, elementNode, probe);
-    if (probe.before) {
+    if (probe.before && !this._openDialog) {
       const outcome = await this.clickOutcomeHint(probe.before);
       this.clickHint = outcome.text ?? null;
       this.clickPending = outcome.pending;
@@ -2305,6 +2371,7 @@ export default class Page {
         if (error instanceof URLNotAllowedError) {
           throw error;
         }
+        if (this._openDialog) return undefined;
         // If the press already reached the element, clicking again would close the menu the first click
         // opened, or confirm a dialog twice
         if (error instanceof Error && error.message === CLICK_TIMEOUT && (await this.wasPressed(element))) {
@@ -2332,6 +2399,56 @@ export default class Page {
       );
     }
     return undefined;
+  }
+
+  /**
+   * Click at normalized viewport coordinates (0..1 from top-left) so canvas/unindexed areas can be operated.
+   */
+  async clickAt(xRatio: number, yRatio: number): Promise<'acknowledged' | 'unknown'> {
+    if (!this._puppeteerPage) {
+      throw new Error('Puppeteer page is not connected');
+    }
+    const { width, height } = await this._puppeteerPage.evaluate(() => ({
+      width: window.innerWidth,
+      height: window.innerHeight,
+    }));
+    const xPixel = viewportPixel(xRatio, width);
+    const yPixel = viewportPixel(yRatio, height);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const outcome = await Promise.race([
+        this._puppeteerPage.mouse.click(xPixel, yPixel).then(() => 'acknowledged' as const),
+        new Promise<'unknown'>(resolve => {
+          timer = setTimeout(() => resolve('unknown'), 2000);
+        }),
+      ]);
+      await this._checkAndHandleNavigation();
+      return outcome;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Press and drag between normalized viewport coordinates (0..1 from top-left).
+   */
+  async dragAt(fromXRatio: number, fromYRatio: number, toXRatio: number, toYRatio: number): Promise<void> {
+    if (!this._puppeteerPage) {
+      throw new Error('Puppeteer page is not connected');
+    }
+    const { width, height } = await this._puppeteerPage.evaluate(() => ({
+      width: window.innerWidth,
+      height: window.innerHeight,
+    }));
+    const mouse = this._puppeteerPage.mouse;
+    await mouse.move(viewportPixel(fromXRatio, width), viewportPixel(fromYRatio, height));
+    await mouse.down();
+    try {
+      await mouse.move(viewportPixel(toXRatio, width), viewportPixel(toYRatio, height), { steps: 10 });
+    } finally {
+      await mouse.up();
+    }
+    await this._checkAndHandleNavigation();
   }
 
   /**

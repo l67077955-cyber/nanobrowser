@@ -1,4 +1,19 @@
 import type { DOMElementNode } from '@src/background/browser/dom/views';
+import type { BrowserState } from '../browser/views';
+
+export function withoutTicking(text: string): string {
+  return text.replace(/\b\d{1,2}:\d{2}:\d{2}\b/g, '#').replace(/\d+(?=\s*(?:s\b|seconds?\b|秒|left\b))/gi, '#');
+}
+
+export function progressKey(
+  state: BrowserState,
+  text = state.elementTree?.clickableElementsToString?.() ?? '',
+): string {
+  const content = withoutTicking(text.replace(/\*?\[\d+\](?=\s*<)/g, ''));
+  let hash = 0;
+  for (let index = 0; index < content.length; index++) hash = (Math.imul(hash, 31) + content.charCodeAt(index)) | 0;
+  return JSON.stringify([state.tabId, state.url, state.title, state.scrollY, hash]);
+}
 
 /**
  * How an element is known from one step to the next.

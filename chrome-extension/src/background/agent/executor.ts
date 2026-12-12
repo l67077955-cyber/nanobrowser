@@ -1,5 +1,6 @@
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { HumanMessage } from '@langchain/core/messages';
+import { requestsCapture } from './capture';
 import type { TraceRecorder } from '../services/trace/recorder';
 import { ActionResult, AgentContext, type AgentOptions, type AgentOutput } from './types';
 import { t } from '@extension/i18n';
@@ -89,6 +90,7 @@ export const INTERRUPTED_NOTE =
   'INTERRUPTED: the browser was closed while this step was under way. The action it was about to take may or may not have gone through (delivery unknown): look at the page before trying it again.';
 
 export interface ExecutorExtraArgs {
+  sendCapture?: AgentContext['sendCapture'];
   plannerLLM?: BaseChatModel;
   extractorLLM?: BaseChatModel;
   /** a model that accepts images, for reading image captchas; without one solve_captcha reports that it is missing */
@@ -165,6 +167,10 @@ export class Executor {
 
     this.generalSettings = extraArgs?.generalSettings;
     context.trace = extraArgs?.trace;
+    context.sendCapture = extraArgs?.sendCapture;
+    context.captureRequested = () =>
+      !!context.sendCapture &&
+      this.tasks.slice(this.goalStart).some(task => requestsCapture(splitUserTextAndAttachments(task).userText));
     this.allowScheduling = extraArgs?.allowScheduling ?? true;
     this.navigatorPrompt = new NavigatorPrompt(context.options.maxActionsPerStep);
     this.plannerPrompt = new PlannerPrompt();
@@ -198,6 +204,7 @@ export class Executor {
           minTargetConfidence: this.generalSettings.fastModeMinTargetConfidence,
           textLLM: navigatorLLM,
           getGoal: () => this.decisionGoal(),
+          captureRequested: context.captureRequested,
           ...(extraArgs?.trace ? { fetchImpl: extraArgs.trace.fetch } : {}),
         }),
       );
