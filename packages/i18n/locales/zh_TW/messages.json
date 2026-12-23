@@ -473,6 +473,112 @@
   "options_models_providers_ollama_learnMore": {
     "message": "深入瞭解"
   },
+  "options_models_fetch_btn": {
+    "message": "拉取模型列表"
+  },
+  "options_models_fetch_btnLoading": {
+    "message": "拉取中…"
+  },
+  "options_models_fetch_ok": {
+    "message": "已從 $PROVIDER$ 拉取 $COUNT$ 個模型，下方的模型選單已提供這些模型。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "42"
+      },
+      "provider": {
+        "content": "$2",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_err": {
+    "message": "拉取模型列表失敗：$DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "HTTP 401"
+      }
+    }
+  },
+  "options_models_fetch_detail_unsupported": {
+    "message": "$PROVIDER$ 沒有可拉取的模型列表",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "Azure OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_noBaseUrl": {
+    "message": "$PROVIDER$ 的 Base URL 是空的",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_noApiKey": {
+    "message": "未設定 $PROVIDER$ API Key",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_http": {
+    "message": "HTTP $STATUS$",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "401"
+      }
+    }
+  },
+  "options_models_fetch_detail_notJson": {
+    "message": "回應不是 JSON"
+  },
+  "options_models_fetch_detail_noList": {
+    "message": "回應沒有模型列表"
+  },
+  "options_models_fetch_detail_empty": {
+    "message": "介面沒有回傳任何模型"
+  },
+  "options_models_fetch_detail_timeout": {
+    "message": "請求逾時"
+  },
+  "options_models_fetch_detail_network": {
+    "message": "$REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1",
+        "example": "Failed to fetch"
+      }
+    }
+  },
+  "options_models_picker_search": {
+    "message": "搜尋模型…"
+  },
+  "options_models_picker_empty": {
+    "message": "沒有符合的模型"
+  },
+  "options_models_picker_count": {
+    "message": "$COUNT$ 個模型",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "42"
+      }
+    }
+  },
+  "options_models_picker_keys": {
+    "message": "↑↓ 移動 · Enter 選擇 · Esc 關閉"
+  },
+  "options_models_picker_open": {
+    "message": "選擇或搜尋模型"
+  },
   "options_models_providers_errors_spacesNotAllowed": {
     "message": "提供者名稱不允許使用空格。請改用底線或其他字元。"
   },

@@ -482,6 +482,112 @@
   "options_models_providers_ollama_learnMore": {
     "message": "Learn more"
   },
+  "options_models_fetch_btn": {
+    "message": "Fetch models"
+  },
+  "options_models_fetch_btnLoading": {
+    "message": "Fetching…"
+  },
+  "options_models_fetch_ok": {
+    "message": "Fetched $COUNT$ models from $PROVIDER$. They are now offered in the model pickers below.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "42"
+      },
+      "provider": {
+        "content": "$2",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_err": {
+    "message": "Fetching models failed: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "HTTP 401"
+      }
+    }
+  },
+  "options_models_fetch_detail_unsupported": {
+    "message": "$PROVIDER$ has no model list to fetch",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "Azure OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_noBaseUrl": {
+    "message": "$PROVIDER$ Base URL is empty",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_noApiKey": {
+    "message": "no $PROVIDER$ API key",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_http": {
+    "message": "HTTP $STATUS$",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "401"
+      }
+    }
+  },
+  "options_models_fetch_detail_notJson": {
+    "message": "the response is not JSON"
+  },
+  "options_models_fetch_detail_noList": {
+    "message": "the response has no model list"
+  },
+  "options_models_fetch_detail_empty": {
+    "message": "the endpoint returned no models"
+  },
+  "options_models_fetch_detail_timeout": {
+    "message": "the request timed out"
+  },
+  "options_models_fetch_detail_network": {
+    "message": "$REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1",
+        "example": "Failed to fetch"
+      }
+    }
+  },
+  "options_models_picker_search": {
+    "message": "Search models…"
+  },
+  "options_models_picker_empty": {
+    "message": "No matching models"
+  },
+  "options_models_picker_count": {
+    "message": "$COUNT$ models",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "42"
+      }
+    }
+  },
+  "options_models_picker_keys": {
+    "message": "↑↓ move · Enter pick · Esc close"
+  },
+  "options_models_picker_open": {
+    "message": "Choose or search a model"
+  },
   "options_models_providers_errors_spacesNotAllowed": {
     "message": "Spaces are not allowed in provider names. Please use underscores or other characters instead."
   },

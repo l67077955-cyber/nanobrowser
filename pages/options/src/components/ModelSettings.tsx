@@ -6,7 +6,7 @@
  * - Added keyboard event handlers to close dropdowns with Escape key
  * - Styling for both light and dark mode themes
  */
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Button } from '@extension/ui';
 import {
@@ -22,7 +22,9 @@ import {
 } from '@extension/storage';
 import { t } from '@extension/i18n';
 import { CaptchaModelPicker } from './CaptchaModelPicker';
+import { ModelPicker } from './ModelPicker';
 import { useOpenRouterModels } from './openRouterModels';
+import { canAutoFetchModelList, canFetchModelList, fetchProviderModels, modelListErrorMessage } from './providerModels';
 
 // Helper function to check if a model is an OpenAI reasoning model (O-series, GPT-5 or GPT-6 models)
 function isOpenAIReasoningModel(modelName: string): boolean {
@@ -85,6 +87,13 @@ export const ModelSettings = () => {
   const [availableModels, setAvailableModels] = useState<
     Array<{ provider: string; providerName: string; model: string }>
   >([]);
+  // What each provider answered when it was asked for its models, and how that request went
+  const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
+  const [modelFetch, setModelFetch] = useState<Record<string, { status: 'loading' | 'ok' | 'error'; message: string }>>(
+    {},
+  );
+  // A saved provider is asked for its models once when it shows up here, and again whenever it is saved
+  const autoFetchedRef = useRef<Set<string>>(new Set());
   // State for model input handling
 
   useEffect(() => {
@@ -269,6 +278,67 @@ export const ModelSettings = () => {
 
     updateAvailableModels();
   }, [getAvailableModelsCallback]); // Only depends on the callback
+
+  /**
+   * The models a provider offers right now, read from its own model endpoint with what stands in the form:
+   * a Base URL or key that is typed but not saved yet is used as typed. The list is kept for the model
+   * pickers only; nothing is written to storage here.
+   */
+  const fetchModels = useCallback(async (providerId: string, config: ProviderConfig) => {
+    setModelFetch(prev => ({ ...prev, [providerId]: { status: 'loading', message: '' } }));
+    try {
+      const models = await fetchProviderModels({ type: config.type, baseUrl: config.baseUrl, apiKey: config.apiKey });
+      setFetchedModels(prev => ({ ...prev, [providerId]: models }));
+      setModelFetch(prev => ({
+        ...prev,
+        [providerId]: {
+          status: 'ok',
+          message: t('options_models_fetch_ok', [models.length.toString(), config.name || providerId]),
+        },
+      }));
+    } catch (error) {
+      console.error('Error fetching the model list:', error);
+      setModelFetch(prev => ({
+        ...prev,
+        [providerId]: { status: 'error', message: modelListErrorMessage(error, config.name || providerId) },
+      }));
+    }
+  }, []);
+
+  // A saved provider that can be asked for its models is asked once, so its models are there without a click
+  useEffect(() => {
+    for (const [providerId, config] of Object.entries(providers)) {
+      if (!providersFromStorage.has(providerId) || autoFetchedRef.current.has(providerId)) continue;
+      if (!canAutoFetchModelList(config)) continue;
+      autoFetchedRef.current.add(providerId);
+      void fetchModels(providerId, config);
+    }
+  }, [providers, providersFromStorage, fetchModels]);
+
+  // What the model pickers offer: the model list of every saved provider, then what a fetch returned
+  const modelOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: Array<{ provider: string; providerName: string; model: string }> = [];
+    const add = (provider: string, providerName: string, model: string) => {
+      const key = `${provider}>${model}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      options.push({ provider, providerName, model });
+    };
+
+    for (const { provider, providerName, model } of availableModels) add(provider, providerName, model);
+    for (const [providerId, models] of Object.entries(fetchedModels)) {
+      if (!providersFromStorage.has(providerId)) continue;
+      const providerName = providers[providerId]?.name || providerId;
+      for (const model of models) add(providerId, providerName, model);
+    }
+    // a model an agent already runs on stays offered, even when its provider no longer lists it
+    for (const agentName of Object.values(AgentNameEnum)) {
+      const [provider, model] = (selectedModels[agentName] || '').split('>');
+      if (provider && model) add(provider, providers[provider]?.name || provider, model);
+    }
+    return options;
+  }, [availableModels, fetchedModels, providers, providersFromStorage, selectedModels]);
 
   const handleApiKeyChange = (provider: string, apiKey: string, baseUrl?: string) => {
     setModifiedProviders(prev => new Set(prev).add(provider));
@@ -466,6 +536,10 @@ export const ModelSettings = () => {
         setNewModelInputs(prev => ({ ...prev, [provider]: '' }));
       }
 
+      // The models are fetched once the save is through, below. Marking the provider here keeps the effect
+      // that asks a saved provider it has not asked yet from asking a second time.
+      autoFetchedRef.current.add(provider);
+
       // Pass the cleaned config to setProvider
       // Cast to ProviderConfig as we've ensured necessary fields based on type
       await llmProviderStore.setProvider(provider, configToSave as ProviderConfig);
@@ -489,6 +563,11 @@ export const ModelSettings = () => {
       // Refresh available models
       const models = await getAvailableModelsCallback();
       setAvailableModels(models);
+
+      // A provider saved with its key is asked for its models at once, so they can be picked right away
+      if (canFetchModelList(configToSave.type)) {
+        void fetchModels(provider, configToSave as ProviderConfig);
+      }
     } catch (error) {
       console.error('Error saving API key:', error);
     }
@@ -571,6 +650,13 @@ export const ModelSettings = () => {
         // For Azure, verify the model is in the deployment names list
         if (providerConfig && providerConfig.type === ProviderTypeEnum.AzureOpenAI) {
           console.log(`[handleModelChange] Azure model selected: ${model}`);
+        }
+
+        // A model picked from a fetched list joins the provider's own list, so the choice stays visible
+        const knownModels =
+          providerConfig?.modelNames ?? llmProviderModelNames[provider as keyof typeof llmProviderModelNames] ?? [];
+        if (providerConfig && providerConfig.type !== ProviderTypeEnum.AzureOpenAI && !knownModels.includes(model)) {
+          changeModelNames(provider, current => (current.includes(model) ? current : [...current, model]));
         }
 
         // Reset reasoning effort if switching models
@@ -703,21 +789,18 @@ export const ModelSettings = () => {
           <label htmlFor={`${agentName}-model`} className={`w-24 text-sm font-medium text-nb-ink-2`}>
             {t('options_models_labels_model')}
           </label>
-          <select
+          <ModelPicker
             id={`${agentName}-model`}
-            className={`flex-1 rounded-md border border-nb-line bg-nb-tile-2 px-3 py-2 text-sm text-nb-ink focus:border-nb-llm focus:outline-none`}
-            disabled={availableModels.length === 0}
-            value={selectedModels[agentName] || ''} // Use the stored provider>model value directly
-            onChange={e => handleModelChange(agentName, e.target.value)}>
-            <option key="default" value="">
-              {t('options_models_chooseModel')}
-            </option>
-            {availableModels.map(({ provider, providerName, model }) => (
-              <option key={`${provider}>${model}`} value={`${provider}>${model}`}>
-                {`${providerName} > ${model}`}
-              </option>
-            ))}
-          </select>
+            value={selectedModels[agentName] || ''}
+            placeholder={t('options_models_chooseModel')}
+            disabled={modelOptions.length === 0}
+            options={modelOptions.map(({ provider, providerName, model }) => ({
+              value: `${provider}>${model}`,
+              label: `${providerName} > ${model}`,
+              group: providerName,
+            }))}
+            onChange={value => handleModelChange(agentName, value)}
+          />
         </div>
 
         {/* Temperature Slider - Only show for non-reasoning models */}
@@ -1115,6 +1198,9 @@ export const ModelSettings = () => {
                 return null; // Skip rendering this item if config/type is somehow missing
               }
 
+              // how the last request for this provider's models went
+              const fetchState = modelFetch[providerId];
+
               return (
                 <div
                   key={providerId}
@@ -1492,6 +1578,31 @@ export const ModelSettings = () => {
                             </>
                           )}
                           {/* === END: Conditional UI === */}
+
+                          {/* The models the provider offers right now, and how that request went */}
+                          {canFetchModelList(providerConfig.type) && (
+                            <div className={`space-y-1`}>
+                              <div className={`flex justify-end`}>
+                                <Button
+                                  variant="secondary"
+                                  disabled={fetchState?.status === 'loading'}
+                                  onClick={() => void fetchModels(providerId, providerConfig)}>
+                                  {fetchState?.status === 'loading'
+                                    ? t('options_models_fetch_btnLoading')
+                                    : t('options_models_fetch_btn')}
+                                </Button>
+                              </div>
+                              {fetchState?.message && (
+                                <p
+                                  role="status"
+                                  className={`text-xs ${
+                                    fetchState.status === 'error' ? 'font-medium text-nb-ink' : 'text-nb-muted'
+                                  }`}>
+                                  {fetchState.message}
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}

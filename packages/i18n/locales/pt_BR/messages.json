@@ -473,6 +473,112 @@
   "options_models_providers_ollama_learnMore": {
     "message": "Saiba mais"
   },
+  "options_models_fetch_btn": {
+    "message": "Buscar modelos"
+  },
+  "options_models_fetch_btnLoading": {
+    "message": "Buscando…"
+  },
+  "options_models_fetch_ok": {
+    "message": "$COUNT$ modelos obtidos de $PROVIDER$. Eles já aparecem nos seletores de modelo abaixo.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "42"
+      },
+      "provider": {
+        "content": "$2",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_err": {
+    "message": "Falha ao buscar modelos: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1",
+        "example": "HTTP 401"
+      }
+    }
+  },
+  "options_models_fetch_detail_unsupported": {
+    "message": "$PROVIDER$ não tem lista de modelos para buscar",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "Azure OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_noBaseUrl": {
+    "message": "a Base URL de $PROVIDER$ está vazia",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_noApiKey": {
+    "message": "sem chave de API de $PROVIDER$",
+    "placeholders": {
+      "provider": {
+        "content": "$1",
+        "example": "OpenAI"
+      }
+    }
+  },
+  "options_models_fetch_detail_http": {
+    "message": "HTTP $STATUS$",
+    "placeholders": {
+      "status": {
+        "content": "$1",
+        "example": "401"
+      }
+    }
+  },
+  "options_models_fetch_detail_notJson": {
+    "message": "a resposta não é JSON"
+  },
+  "options_models_fetch_detail_noList": {
+    "message": "a resposta não tem lista de modelos"
+  },
+  "options_models_fetch_detail_empty": {
+    "message": "o endpoint não retornou nenhum modelo"
+  },
+  "options_models_fetch_detail_timeout": {
+    "message": "a requisição expirou"
+  },
+  "options_models_fetch_detail_network": {
+    "message": "$REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1",
+        "example": "Failed to fetch"
+      }
+    }
+  },
+  "options_models_picker_search": {
+    "message": "Pesquisar modelos…"
+  },
+  "options_models_picker_empty": {
+    "message": "Nenhum modelo correspondente"
+  },
+  "options_models_picker_count": {
+    "message": "$COUNT$ modelos",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "42"
+      }
+    }
+  },
+  "options_models_picker_keys": {
+    "message": "↑↓ mover · Enter escolher · Esc fechar"
+  },
+  "options_models_picker_open": {
+    "message": "Escolher ou pesquisar um modelo"
+  },
   "options_models_providers_errors_spacesNotAllowed": {
     "message": "Espaços não são permitidos em nomes de provedores. Por favor, use sublinhados ou outros caracteres."
   },
