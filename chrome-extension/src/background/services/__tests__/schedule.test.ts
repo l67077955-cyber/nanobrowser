@@ -26,6 +26,14 @@ describe('parseRepeat', () => {
     expect(parseRepeat('sometimes', now)).toBeNull();
     expect(parseRepeat('', now)).toBeNull();
   });
+
+  it('refuses one-off dates that do not exist instead of rolling them into another month', () => {
+    expect(parseRepeat('once 2026-02-31 09:00', now)).toBeNull();
+    expect(parseRepeat('once 2026-02-29 09:00', now)).toBeNull();
+    expect(parseRepeat('once 2026-04-31 09:00', now)).toBeNull();
+    expect(parseRepeat('once 2026-13-01 09:00', now)).toBeNull();
+    expect(parseRepeat('once 2028-02-29 09:00', now)).not.toBeNull();
+  });
 });
 
 describe('nextRun', () => {

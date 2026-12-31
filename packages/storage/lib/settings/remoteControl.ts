@@ -35,7 +35,10 @@ const storage = createStorage<RemoteControlConfig>('remote-control', DEFAULT_REM
 export const remoteControlStore: RemoteControlStorage = {
   ...storage,
   async updateConfig(config: Partial<RemoteControlConfig>) {
-    await storage.set({ ...(await this.getConfig()), ...config });
+    await storage.set(prev => ({
+      ...(prev || DEFAULT_REMOTE_CONTROL),
+      ...config,
+    }));
   },
   async getConfig() {
     return { ...DEFAULT_REMOTE_CONTROL, ...(await storage.get()) };

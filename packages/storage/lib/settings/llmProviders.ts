@@ -343,13 +343,12 @@ export const llmProviderStore: LLMProviderStorage = {
 
     console.log(`[llmProviderStore.setProvider] Saving config for ${providerId}:`, JSON.stringify(completeConfig));
 
-    const current = (await storage.get()) || { providers: {} };
-    await storage.set({
+    await storage.set(prev => ({
       providers: {
-        ...current.providers,
+        ...(prev || { providers: {} }).providers,
         [providerId]: completeConfig,
       },
-    });
+    }));
   },
   async getProvider(providerId: string) {
     const data = (await storage.get()) || { providers: {} };
@@ -357,10 +356,13 @@ export const llmProviderStore: LLMProviderStorage = {
     return config ? ensureBackwardCompatibility(providerId, config) : undefined;
   },
   async removeProvider(providerId: string) {
-    const current = (await storage.get()) || { providers: {} };
-    const newProviders = { ...current.providers };
-    delete newProviders[providerId];
-    await storage.set({ providers: newProviders });
+    await storage.set(prev => {
+      const current = prev || { providers: {} };
+      if (!(providerId in current.providers)) return current;
+      const newProviders = { ...current.providers };
+      delete newProviders[providerId];
+      return { providers: newProviders };
+    });
   },
   async hasProvider(providerId: string) {
     const data = (await storage.get()) || { providers: {} };

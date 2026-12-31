@@ -1,5 +1,5 @@
 import type { ExportFormat } from '@extension/shared';
-import type { ChatMessage, ChatSession, Message, StepMeta, TraceEntry } from '@extension/storage';
+import type { ChatMessage, ChatSession, Message, StepAction, StepMeta, TraceEntry } from '@extension/storage';
 import { Actors } from '../../agent/event/types';
 
 /**
@@ -205,20 +205,26 @@ export function formatTime(timestamp: number): string {
 export function describeStep(message: Message): string {
   const meta = message.meta as StepMeta | undefined;
   if (meta?.kind === 'navigator') {
-    const actions = meta.actions.map(action => {
-      const what = [action.name, action.target, action.label ? `"${action.label}"` : '', action.value ?? '']
-        .filter(Boolean)
-        .join(' ');
-      return action.ok ? what : `${what} — failed: ${action.error ?? 'unknown error'}`;
+    const actions = (Array.isArray(meta.actions) ? meta.actions : []).map(action => {
+      const a = (action && typeof action === 'object' ? action : {}) as Partial<StepAction>;
+      const name = typeof a.name === 'string' ? a.name : '';
+      const target = typeof a.target === 'string' ? a.target : '';
+      const label = typeof a.label === 'string' ? a.label : '';
+      const value = typeof a.value === 'string' ? a.value : '';
+      const what = [name, target, label ? `"${label}"` : '', value].filter(Boolean).join(' ');
+      return a.ok === true ? what : `${what} — failed: ${typeof a.error === 'string' ? a.error : 'unknown error'}`;
     });
-    const how = [meta.engine === 'jev' ? 'Jev' : meta.model, `${(meta.latencyMs / 1000).toFixed(1)}s`]
-      .filter(Boolean)
-      .join(', ');
-    const where = meta.view?.url ? ` on ${meta.view.url}` : '';
-    return `${meta.goal ?? message.content}${where} (${how})${actions.length ? `: ${actions.join('; ')}` : ''}`;
+    const latency = typeof meta.latencyMs === 'number' && Number.isFinite(meta.latencyMs) ? meta.latencyMs : 0;
+    const model = typeof meta.model === 'string' ? meta.model : '';
+    const how = [meta.engine === 'jev' ? 'Jev' : model, `${(latency / 1000).toFixed(1)}s`].filter(Boolean).join(', ');
+    const where = typeof meta.view?.url === 'string' && meta.view.url ? ` on ${meta.view.url}` : '';
+    const goal = typeof meta.goal === 'string' ? meta.goal : message.content;
+    return `${goal}${where} (${how})${actions.length ? `: ${actions.join('; ')}` : ''}`;
   }
   if (meta?.kind === 'planner') {
-    return `Plan (${meta.model}, ${(meta.latencyMs / 1000).toFixed(1)}s): ${message.content}`;
+    const latency = typeof meta.latencyMs === 'number' && Number.isFinite(meta.latencyMs) ? meta.latencyMs : 0;
+    const model = typeof meta.model === 'string' ? meta.model : '';
+    return `Plan (${model}, ${(latency / 1000).toFixed(1)}s): ${message.content}`;
   }
   return message.content;
 }
@@ -452,26 +458,82 @@ export function parseConversationText(text: string, name: string, now = Date.now
   };
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+function importedMessage(value: unknown): Message | null {
+  if (!isRecord(value) || typeof value.actor !== 'string' || typeof value.content !== 'string') return null;
+  const message: Message = {
+    actor: value.actor as Message['actor'],
+    content: value.content,
+    timestamp: typeof value.timestamp === 'number' && Number.isFinite(value.timestamp) ? value.timestamp : Date.now(),
+  };
+  if (typeof value.failed === 'boolean') message.failed = value.failed;
+  if (isRecord(value.meta)) {
+    const meta = { ...value.meta };
+    if (meta.kind === 'navigator' && meta.actions !== undefined) {
+      meta.actions = Array.isArray(meta.actions) ? meta.actions.filter(isRecord) : [];
+    }
+    message.meta = meta as StepMeta;
+  }
+  return message;
+}
+
+function isTraceEntry(value: unknown): value is TraceEntry {
+  if (!isRecord(value) || typeof value.kind !== 'string' || typeof value.t !== 'number') return false;
+  switch (value.kind) {
+    case 'task':
+      return typeof value.task === 'string' && typeof value.trigger === 'string' && isRecord(value.config);
+    case 'llm_start':
+      return (
+        typeof value.runId === 'string' &&
+        typeof value.caller === 'string' &&
+        typeof value.model === 'string' &&
+        Array.isArray(value.messages) &&
+        value.messages.every(key => typeof key === 'string')
+      );
+    case 'llm_end':
+      return typeof value.runId === 'string' && typeof value.latencyMs === 'number';
+    case 'http':
+      return typeof value.url === 'string' && typeof value.service === 'string';
+    case 'event':
+      return typeof value.details === 'string';
+    default:
+      return false;
+  }
+}
+
 /** A chat of ours: a full log, or a debug bundle, which holds one */
 export function parseChatJson(value: unknown): ImportedChat | null {
-  if (!value || typeof value !== 'object') return null;
+  if (!isRecord(value)) return null;
   const data = value as Omit<Partial<DebugBundle>, 'format'> & { format?: string };
   if (data.format !== CHAT_LOG_FORMAT && data.format !== DEBUG_BUNDLE_FORMAT) return null;
   const session = data.session;
-  if (!session || !Array.isArray(session.messages)) throw new Error('The file has no chat in it');
-  const messages: Message[] = session.messages
-    .filter(message => message && typeof message.content === 'string' && typeof message.actor === 'string')
-    .map(({ id: _id, ...message }) => {
-      void _id;
-      return message;
-    });
+  if (!isRecord(session) || !Array.isArray(session.messages)) throw new Error('The file has no chat in it');
+  const messages = session.messages.map(importedMessage).filter((message): message is Message => message !== null);
+  const title = typeof session.title === 'string' && session.title ? session.title : 'Imported chat';
+  const rawSteps = data.stepHistory;
+  const stepHistory =
+    isRecord(rawSteps) && typeof rawSteps.task === 'string' && 'history' in rawSteps
+      ? {
+          task: rawSteps.task,
+          history: rawSteps.history,
+          timestamp:
+            typeof rawSteps.timestamp === 'number' && Number.isFinite(rawSteps.timestamp) ? rawSteps.timestamp : 0,
+        }
+      : undefined;
   return {
-    title: session.title || 'Imported chat',
+    title,
     messages,
     agentContext: data.agentContext ?? undefined,
-    stepHistory: data.stepHistory ?? undefined,
+    stepHistory,
     ...(data.format === DEBUG_BUNDLE_FORMAT && Array.isArray(data.trace)
-      ? { trace: { entries: data.trace, blobs: data.blobs ?? {} } }
+      ? {
+          trace: {
+            entries: data.trace.filter(isTraceEntry),
+            blobs: isRecord(data.blobs) ? data.blobs : {},
+          },
+        }
       : {}),
   };
 }

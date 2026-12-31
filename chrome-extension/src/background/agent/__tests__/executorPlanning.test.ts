@@ -4,6 +4,7 @@ import type BrowserContext from '../../browser/context';
 import type { AgentContext, AgentOutput } from '../types';
 import type { PlannerOutput } from '../agents/planner';
 import { Executor } from '../executor';
+import { ExecutionState } from '../event/types';
 
 vi.mock('@extension/storage/lib/chat', () => ({ chatHistoryStore: { storeAgentContext: async () => {} } }));
 vi.mock('../../services/analytics', () => ({
@@ -100,6 +101,50 @@ describe('Executor planning', () => {
     await run.executor.execute();
     expect(run.pagesPlanned).toEqual([0, 3]);
     expect(run.context.finalAnswer).toBe('both agree');
+  });
+});
+
+describe('Executor lifecycle', () => {
+  it('refuses a second execute while the first step loop is still running', async () => {
+    const run = scripted([plan(false), plan(true, 'finished')], [0, 0], 1);
+    const first = run.executor.execute();
+    await expect(run.executor.execute()).rejects.toThrow('already running');
+    await first;
+    expect(run.context.finalAnswer).toBe('finished');
+    expect(run.steps()).toBeLessThanOrEqual(run.context.options.maxSteps);
+  });
+
+  it('does not resolve execute before terminal event handlers (such as page cleanup) finish', async () => {
+    const run = scripted([plan(true, 'finished')], [0]);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let entered = false;
+    let handlersDone = false;
+    let executeDone = false;
+    run.executor.subscribeExecutionEvents(async event => {
+      if (
+        event.state !== ExecutionState.TASK_OK &&
+        event.state !== ExecutionState.TASK_FAIL &&
+        event.state !== ExecutionState.TASK_CANCEL
+      )
+        return;
+      entered = true;
+      await gate;
+      handlersDone = true;
+    });
+    const executed = run.executor.execute().then(() => {
+      executeDone = true;
+    });
+    for (let i = 0; i < 100 && !entered; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(entered).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(executeDone).toBe(false);
+    expect(handlersDone).toBe(false);
+    release();
+    await executed;
+    expect(handlersDone).toBe(true);
   });
 });
 

@@ -356,8 +356,15 @@ function _getMaxHighlighIndex(result: BuildDomTreeResult, priorMaxHighlightIndex
   return max;
 }
 
-function _getMaxID(result: BuildDomTreeResult, priorMaxId?: number): number {
-  return Math.max(priorMaxId ?? -1, parseInt(result.rootId));
+export function _getMaxID(result: BuildDomTreeResult, priorMaxId?: number): number {
+  let max = priorMaxId ?? -1;
+  for (const id of Object.keys(result.map)) {
+    const parsed = parseInt(id, 10);
+    if (Number.isFinite(parsed) && parsed > max) max = parsed;
+  }
+  const root = parseInt(result.rootId, 10);
+  if (Number.isFinite(root) && root > max) max = root;
+  return max;
 }
 
 // If stiching happens to the wrong iframe (XPath or CSS lookup),

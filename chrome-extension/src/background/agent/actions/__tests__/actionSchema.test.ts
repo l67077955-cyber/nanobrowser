@@ -3,6 +3,7 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import type { AgentContext } from '../../types';
 import { ActionBuilder, buildDynamicActionSchema } from '../builder';
 import { convertZodToJsonSchema } from '@src/background/utils';
+import { stringifyCustom } from '../../../../../../packages/schema-utils/lib/helper';
 
 vi.mock('@extension/i18n', () => ({ t: (key: string) => key }));
 
@@ -31,5 +32,12 @@ describe('action item schema', () => {
     const json = JSON.stringify(convertZodToJsonSchema(schema, 'Item'));
     expect(json).toContain('click_element');
     expect(json).toContain('read_page');
+  });
+});
+
+describe('stringifyCustom', () => {
+  it('escapes backslashes, quotes and newlines inside single-quoted strings', () => {
+    const out = stringifyCustom({ desc: `it's a \\ path\nnext` });
+    expect(out).toContain(`it\\'s a \\\\ path\\nnext`);
   });
 });

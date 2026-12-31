@@ -327,26 +327,58 @@ export async function decideWithEngineOrLLM<T>(
     llmController.abort();
   };
   taskSignal.addEventListener('abort', abortBoth, { once: true });
+  if (taskSignal.aborted) abortBoth();
   const engineCall = engine(engineController.signal);
   const llmCall = llm(llmController.signal);
   // the cancelled call rejects with nobody waiting for it
   engineCall.catch(() => {});
   llmCall.catch(() => {});
+
+  type Settled<A> = { ok: true; value: A } | { ok: false; error: unknown };
+  const engineSettled = engineCall.then<Settled<EngineResult>, Settled<EngineResult>>(
+    value => ({ ok: true, value }),
+    error => ({ ok: false, error }),
+  );
+  const llmSettled = llmCall.then<Settled<T>, Settled<T>>(
+    value => ({ ok: true, value }),
+    error => ({ ok: false, error }),
+  );
+
   try {
-    const engineResult = await Promise.race([
-      engineCall,
-      // a failed LLM call leaves the step to the engine
-      llmCall.then(
-        (): EngineResult => ({ decision: null }),
-        () => engineCall,
-      ),
-    ]);
-    if (engineResult.decision) {
-      llmController.abort();
-      return { engineResult, modelOutput: engineResult.decision as T };
-    }
-    engineController.abort();
-    return { engineResult, modelOutput: await llmCall };
+    return await new Promise<{ engineResult: EngineResult; modelOutput: T }>((resolve, reject) => {
+      let engine: Settled<EngineResult> | undefined;
+      let llmResult: Settled<T> | undefined;
+      const check = () => {
+        // a usable engine decision wins at once and cancels the model call
+        if (engine?.ok && engine.value.decision) {
+          llmController.abort();
+          resolve({ engineResult: engine.value, modelOutput: engine.value.decision as T });
+          return;
+        }
+        // a finished LLM call wins when the engine deferred or failed
+        if (llmResult?.ok) {
+          engineController.abort();
+          resolve({
+            engineResult: engine?.ok ? engine.value : { decision: null },
+            modelOutput: llmResult.value,
+          });
+          return;
+        }
+        // the LLM failed and the engine can no longer decide: surface the failure
+        if (engine && llmResult && !llmResult.ok) {
+          engineController.abort();
+          reject(llmResult.error);
+        }
+      };
+      engineSettled.then(settled => {
+        engine = settled;
+        check();
+      });
+      llmSettled.then(settled => {
+        llmResult = settled;
+        check();
+      });
+    });
   } finally {
     taskSignal.removeEventListener('abort', abortBoth);
   }

@@ -1,4 +1,11 @@
-import { type BaseMessage, AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
+import {
+  type BaseMessage,
+  AIMessage,
+  HumanMessage,
+  SystemMessage,
+  ToolMessage,
+  mapStoredMessagesToChatMessages,
+} from '@langchain/core/messages';
 
 import { guardrails } from '@src/background/services/guardrails';
 import { ResponseParseError } from '../agents/errors';
@@ -286,7 +293,7 @@ function convertMessagesForNonFunctionCallingModels(inputMessages: BaseMessage[]
     } else if (message instanceof ToolMessage) {
       outputMessages.push(new HumanMessage({ content: message.content }));
     } else if (message instanceof AIMessage) {
-      if (message.tool_calls) {
+      if (message.tool_calls?.length) {
         const toolCalls = JSON.stringify(message.tool_calls);
         outputMessages.push(new AIMessage({ content: toolCalls }));
       } else {
@@ -298,6 +305,38 @@ function convertMessagesForNonFunctionCallingModels(inputMessages: BaseMessage[]
   }
 
   return outputMessages;
+}
+
+/** The text of a content part, or null for a part that is not text (an image, for example) */
+function partText(part: unknown): string | null {
+  if (typeof part === 'string') return part;
+  if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+    return (part as { text: string }).text;
+  }
+  return null;
+}
+
+/** Concatenate the contents of two messages without dropping non-text parts */
+function mergeContent(a: BaseMessage['content'], b: BaseMessage['content']): BaseMessage['content'] {
+  if (typeof a === 'string' && typeof b === 'string') return a + b;
+  const aParts = Array.isArray(a) ? a : typeof a === 'string' ? [{ type: 'text', text: a }] : [];
+  const bParts = Array.isArray(b) ? b : typeof b === 'string' ? [{ type: 'text', text: b }] : [];
+  const parts = [...aParts, ...bParts];
+  if (parts.every(part => partText(part) !== null)) return parts.map(part => partText(part)).join('');
+  return parts.map(part =>
+    typeof part === 'string'
+      ? { type: 'text', text: part }
+      : part && typeof part === 'object' && 'text' in part && !('type' in part) && typeof part.text === 'string'
+        ? { type: 'text', text: part.text }
+        : part,
+  );
+}
+
+/** A copy of the message with another content: converting for a model must not rewrite the shared history */
+function withContent(message: BaseMessage, content: BaseMessage['content']): BaseMessage {
+  const stored = message.toDict();
+  (stored.data as unknown as { content: BaseMessage['content'] }).content = content;
+  return mapStoredMessagesToChatMessages([stored])[0];
 }
 
 /**
@@ -319,22 +358,10 @@ function mergeSuccessiveMessages(
       streak += 1;
       if (streak > 1) {
         const lastMessage = mergedMessages[mergedMessages.length - 1];
-        if (Array.isArray(message.content)) {
-          // Handle array content case
-          if (typeof lastMessage.content === 'string') {
-            const textContent = message.content.find(
-              item => typeof item === 'object' && 'type' in item && item.type === 'text',
-            );
-            if (textContent && 'text' in textContent) {
-              lastMessage.content += textContent.text;
-            }
-          }
-        } else {
-          // Handle string content case
-          if (typeof lastMessage.content === 'string' && typeof message.content === 'string') {
-            lastMessage.content += message.content;
-          }
-        }
+        mergedMessages[mergedMessages.length - 1] = withContent(
+          lastMessage,
+          mergeContent(lastMessage.content, message.content),
+        );
       } else {
         mergedMessages.push(message);
       }

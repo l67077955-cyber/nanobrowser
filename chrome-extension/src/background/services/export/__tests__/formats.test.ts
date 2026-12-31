@@ -223,6 +223,36 @@ describe('full log and debug bundle', () => {
     expect(parseChatJson({ messages: [] })).toBeNull();
     expect(() => parseChatJson({ format: CHAT_LOG_FORMAT })).toThrow('no chat');
   });
+
+  it('drops malformed trace entries and presents malformed step metadata without throwing', () => {
+    const bundle = buildDebugBundle(log, trace, blobs);
+    const broken = {
+      ...bundle,
+      trace: [null, { kind: 'llm_start' }, ...trace],
+      blobs: ['not', 'a', 'map'],
+      session: {
+        ...session,
+        messages: [
+          {
+            actor: Actors.NAVIGATOR,
+            content: 'step',
+            timestamp: T0,
+            meta: { kind: 'navigator', model: 'm', latencyMs: 'fast', actions: [null, { name: 'click' }] },
+          },
+          { actor: Actors.PLANNER, content: 'answer', timestamp: 'bad', meta: { kind: 'planner' } },
+        ],
+      },
+    };
+    const imported = parseChatJson(broken);
+    expect(imported?.trace?.entries).toEqual(trace);
+    expect(imported?.trace?.blobs).toEqual({});
+    expect(imported?.messages).toHaveLength(2);
+    expect(() =>
+      toMarkdown({ ...session, messages: imported!.messages.map((m, i) => ({ ...m, id: `m${i}` })) }),
+    ).not.toThrow();
+    expect(imported!.messages[0].meta).toMatchObject({ kind: 'navigator' });
+    expect(Number.isFinite(imported!.messages[1].timestamp)).toBe(true);
+  });
 });
 
 describe('fileName', () => {

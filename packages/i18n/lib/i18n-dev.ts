@@ -21,24 +21,23 @@ function translate(key: MessageKey, substitutions?: string | string[]) {
       if (!content) {
         return;
       }
-      message = message.replace(new RegExp(`\\$${key}\\$`, 'gi'), content);
+      // A replacer function keeps "$" sequences in the replacement literal, as Chrome does.
+      message = message.replace(new RegExp(`\\$${key}\\$`, 'gi'), () => content);
     });
   }
   if (!substitutions) {
-    return message;
+    return removePlaceholder(message);
   }
-  if (Array.isArray(substitutions)) {
-    return substitutions.reduce((acc, cur, idx) => acc.replace(`$${idx + 1}`, cur), message);
-  }
-  return message.replace(/\$(\d+)/, substitutions);
+  const values = Array.isArray(substitutions) ? substitutions : [substitutions];
+  // Replace placeholders in one pass with a callback: substitutions are literal text, not replacement patterns,
+  // and a value that happens to contain "$1" stays untouched. Missing arguments drop their placeholder token.
+  return message.replace(/\$(\d+)/g, (_placeholder, index: string) => values[Number(index) - 1] ?? '');
 }
 
 function removePlaceholder(message: string) {
   return message.replace(/\$\d+/g, '');
 }
 
-export const t = (...args: Parameters<typeof translate>) => {
-  return removePlaceholder(translate(...args));
-};
+export const t = (...args: Parameters<typeof translate>) => translate(...args);
 
 t.devLocale = defaultLocale as DevLocale;

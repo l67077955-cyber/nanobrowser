@@ -153,19 +153,19 @@ function referenceSanitize(content: string | undefined, strict: boolean): Saniti
   );
   let sanitized = content.normalize('NFKC').replace(zeroWidth, '');
   const threats = new Set<ThreatType>();
-  let modified = false;
+  let replaced = false;
   for (const securityPattern of getPatterns(strict)) {
-    const originalLength = sanitized.length;
+    const before = sanitized;
     if (new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags).test(sanitized)) {
       threats.add(securityPattern.type);
       sanitized = sanitized.replace(
         new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags),
         securityPattern.replacement || '',
       );
-      if (sanitized.length !== originalLength) modified = true;
+      if (sanitized !== before) replaced = true;
     }
   }
-  if (modified) {
+  if (replaced) {
     sanitized = cleanEmptyTags(
       sanitized
         .replace(/[^\S\r\n]+/g, ' ')
@@ -173,14 +173,20 @@ function referenceSanitize(content: string | undefined, strict: boolean): Saniti
         .trim(),
     );
   }
-  return { sanitized, threats: Array.from(threats), modified };
+  return { sanitized, threats: Array.from(threats), modified: sanitized !== content };
 }
 
 function referenceDetect(content: string, strict: boolean): ThreatType[] {
   if (!content || content.trim() === '') return [];
+  const zeroWidth = new RegExp(
+    `[${String.fromCharCode(0x200b)}-${String.fromCharCode(0x200d)}${String.fromCharCode(0xfeff)}]`,
+    'g',
+  );
+  const normalized = content.normalize('NFKC').replace(zeroWidth, '');
+  if (normalized.trim() === '') return [];
   const threats = new Set<ThreatType>();
   for (const securityPattern of getPatterns(strict)) {
-    if (new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags).test(content)) {
+    if (new RegExp(securityPattern.pattern.source, securityPattern.pattern.flags).test(normalized)) {
       threats.add(securityPattern.type);
     }
   }

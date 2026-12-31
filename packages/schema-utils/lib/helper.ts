@@ -310,8 +310,12 @@ export function stringifyCustom(value: JSONSchemaType, indent = '', baseIndent =
   }
   switch (typeof value) {
     case 'string':
-      // Escape single quotes within the string if necessary
-      return `'${(value as string).replace(/'/g, "\\\\'")}'`;
+      return `'${(value as string)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '\\r')
+        .replace(/\t/g, '\\t')}'`;
     case 'number':
     case 'boolean':
       return String(value);

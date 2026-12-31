@@ -26,3 +26,13 @@ describe('DOMElementNode in a message', () => {
     expect(String(element({}, undefined, null))).toBe('<input>');
   });
 });
+
+describe('DOMElementNode CSS selector', () => {
+  it('escapes backslashes and quotes in attribute values', () => {
+    const path = String.raw`C:\Users\name`;
+    const plain = element({ title: path });
+    expect(plain.enhancedCssSelectorForElement()).toBe(String.raw`input[title="C:\\Users\\name"]`);
+    const quoted = element({ title: String.raw`say "hi" \ there` });
+    expect(quoted.enhancedCssSelectorForElement()).toBe(String.raw`input[title*="say \"hi\" \\ there"]`);
+  });
+});

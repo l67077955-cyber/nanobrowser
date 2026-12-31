@@ -67,6 +67,26 @@ describe('decideWithEngineOrLLM', () => {
     expect(result.modelOutput).toBe(engineDecision);
   });
 
+  it('falls back to the LLM when the engine fails first', async () => {
+    const result = await decideWithEngineOrLLM(
+      new AbortController().signal,
+      () => Promise.reject(new Error('engine down')),
+      signal => after(5, llmOutput, signal),
+    );
+    expect(result.engineResult.decision).toBeNull();
+    expect(result.modelOutput).toBe(llmOutput);
+  });
+
+  it('surfaces the LLM failure when the engine also failed or deferred', async () => {
+    await expect(
+      decideWithEngineOrLLM(
+        new AbortController().signal,
+        () => Promise.reject(new Error('engine down')),
+        () => Promise.reject(new Error('llm down')),
+      ),
+    ).rejects.toThrow('llm down');
+  });
+
   it('stops both when the task is cancelled', async () => {
     const task = new AbortController();
     const pending = decideWithEngineOrLLM(

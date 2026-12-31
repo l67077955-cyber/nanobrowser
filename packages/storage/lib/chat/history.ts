@@ -222,17 +222,17 @@ export function createChatHistoryStorage(): ChatHistoryStorage {
     },
 
     deleteMessage: async (sessionId: string, messageId: string): Promise<void> => {
-      // Get the messages storage for this session
       const messagesStorage = getSessionMessagesStorage(sessionId);
 
-      // Get current messages to calculate the new count
-      const currentMessages = await messagesStorage.get();
-      const messageToDelete = currentMessages.find(msg => msg.id === messageId);
-
-      if (!messageToDelete) return; // Message not found
-
-      // Remove the message directly from the messages storage
-      await messagesStorage.set(prevMessages => prevMessages.filter(msg => msg.id !== messageId));
+      // The removal and the count of what it removed are decided atomically: two deletes of the same
+      // message would otherwise both see it and decrement the session's message count twice.
+      let removedCount = 0;
+      await messagesStorage.set(prevMessages => {
+        const remaining = prevMessages.filter(msg => msg.id !== messageId);
+        removedCount = prevMessages.length - remaining.length;
+        return removedCount > 0 ? remaining : prevMessages;
+      });
+      if (removedCount === 0) return; // Message was not there
 
       // Update the session's metadata (updatedAt timestamp and messageCount)
       await chatSessionsMetaStorage.set(prevSessions => {
@@ -241,7 +241,7 @@ export function createChatHistoryStorage(): ChatHistoryStorage {
             return {
               ...session,
               updatedAt: getCurrentTimestamp(),
-              messageCount: Math.max(0, session.messageCount - 1),
+              messageCount: Math.max(0, session.messageCount - removedCount),
             };
           }
           return session;

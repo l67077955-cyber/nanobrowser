@@ -62,27 +62,23 @@ const favoritesStorage: BaseStorage<FavoritesStorage> = createStorage('favorites
 export function createFavoritesStorage(): FavoritePromptsStorage {
   return {
     addPrompt: async (title: string, content: string): Promise<FavoritePrompt> => {
-      // Check if prompt with same content already exists
-      const { prompts } = await favoritesStorage.get();
-      const existingPrompt = prompts.find(prompt => prompt.content === content);
-
-      // If exists, return the existing prompt
-      if (existingPrompt) {
-        return existingPrompt;
-      }
-
-      // Otherwise add new prompt
+      let result!: FavoritePrompt;
+      // The duplicate check and the insert share one locked update: two callers adding the same content
+      // concurrently would otherwise both see it missing and add it twice.
       await favoritesStorage.set(prev => {
+        const existingPrompt = prev.prompts.find(prompt => prompt.content === content);
+        if (existingPrompt) {
+          result = existingPrompt;
+          return prev;
+        }
         const id = prev.nextId;
-        const newPrompt: FavoritePrompt = { id, title, content };
-
+        result = { id, title, content };
         return {
           nextId: id + 1,
-          prompts: [newPrompt, ...prev.prompts],
+          prompts: [result, ...prev.prompts],
         };
       });
-
-      return (await favoritesStorage.get()).prompts[0];
+      return result;
     },
 
     updatePrompt: async (id: number, title: string, content: string): Promise<FavoritePrompt | undefined> => {
@@ -145,22 +141,23 @@ export function createFavoritesStorage(): FavoritePromptsStorage {
     },
 
     getAllPrompts: async (): Promise<FavoritePrompt[]> => {
-      const currentState = await favoritesStorage.get();
-      let prompts = currentState.prompts;
-
-      // Check if storage is in initial state (empty prompts array and nextId=1)
-      if (currentState.prompts.length === 0 && currentState.nextId === 1) {
-        // Initialize with default prompts
-        for (const prompt of defaultFavoritePrompts) {
-          await favoritesStorage.set(prev => {
-            const id = prev.nextId;
-            const newPrompt: FavoritePrompt = { id, title: prompt.title, content: prompt.content };
-            return { nextId: id + 1, prompts: [newPrompt, ...prev.prompts] };
-          });
+      let prompts: FavoritePrompt[] = [];
+      // Seeding all defaults in one locked update keeps two concurrent first reads from seeding twice, and
+      // keeps a prompt added meanwhile from being skipped over.
+      await favoritesStorage.set(prev => {
+        if (prev.prompts.length !== 0 || prev.nextId !== 1) {
+          prompts = prev.prompts;
+          return prev;
         }
-        const newState = await favoritesStorage.get();
-        prompts = newState.prompts;
-      }
+        let nextId = prev.nextId;
+        const seeded = [...prev.prompts];
+        for (const prompt of defaultFavoritePrompts) {
+          const id = nextId++;
+          seeded.unshift({ id, title: prompt.title, content: prompt.content });
+        }
+        prompts = seeded;
+        return { nextId, prompts: seeded };
+      });
       return [...prompts].sort((a, b) => b.id - a.id);
     },
 

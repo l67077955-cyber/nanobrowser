@@ -140,6 +140,8 @@ export class TraceRecorder {
   private starts = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> = Promise.resolve();
+  /** response bodies being read from a copy; a flush waits for them so what was read is written with it */
+  private pending = new Set<Promise<void>>();
   /** something was written: a trace missing after that was deleted, and the bodies it had are gone with it */
   private written = false;
   /** the trace was deleted (with its chat, or cleared in the settings) while this recorder was in use */
@@ -229,25 +231,30 @@ export class TraceRecorder {
   flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    const entries = this.entries;
-    const blobs = this.blobs;
-    this.entries = [];
-    this.blobs = [];
-    if (!entries.length && !blobs.length) return this.writing;
     this.writing = this.writing
       .then(async () => {
+        if (this.pending.size) await Promise.allSettled([...this.pending]);
+        const entries = this.entries;
+        const blobs = this.blobs;
+        this.entries = [];
+        this.blobs = [];
+        if (!entries.length && !blobs.length) return;
         if (this.stopped) return;
-        if ((await this.store.append(this.sessionId, entries, blobs, this.written)) === false) {
-          logger.info('The debug trace of this chat was deleted, recording stops', this.sessionId);
-          this.stopped = true;
-          return;
+        try {
+          if ((await this.store.append(this.sessionId, entries, blobs, this.written)) === false) {
+            logger.info('The debug trace of this chat was deleted, recording stops', this.sessionId);
+            this.stopped = true;
+            return;
+          }
+          this.written = true;
+        } catch (error) {
+          // a body that was not written is written again with the next entry that refers to it
+          for (const blob of blobs) this.known.delete(blob.hash);
+          this.kept = new WeakMap();
+          throw error;
         }
-        this.written = true;
       })
       .catch(error => {
-        // a body that was not written is written again with the next entry that refers to it
-        for (const blob of blobs) this.known.delete(blob.hash);
-        this.kept = new WeakMap();
         logger.warning('Failed to write the debug trace:', error);
       });
     return this.writing;
@@ -332,24 +339,29 @@ export class TraceRecorder {
     const base = { kind: 'http' as const, t: started, sessionId: this.sessionId, service: 'jev', url };
     try {
       const response = await fetchImpl(input, init);
-      // the body is read from a copy, so that the caller still reads the response
-      const text = await response
+      // the body is read from a copy, so that the caller still reads the response, and in the background
+      // so that recording it does not hold up the caller
+      const recording = response
         .clone()
         .text()
-        .catch(() => '');
-      let body: unknown = text;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        // not JSON: kept as text
-      }
-      this.add({
-        ...base,
-        ...(request ? { request } : {}),
-        status: response.status,
-        response: this.keep(redact(body)),
-        latencyMs: Date.now() - started,
-      });
+        .catch(() => '')
+        .then(text => {
+          let body: unknown = text;
+          try {
+            body = JSON.parse(text);
+          } catch {
+            // not JSON: kept as text
+          }
+          this.add({
+            ...base,
+            ...(request ? { request } : {}),
+            status: response.status,
+            response: this.keep(redact(body)),
+            latencyMs: Date.now() - started,
+          });
+        })
+        .finally(() => this.pending.delete(recording));
+      this.pending.add(recording);
       return response;
     } catch (error) {
       this.add({

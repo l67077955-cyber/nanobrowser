@@ -11,27 +11,10 @@ const chrome = globalThis.chrome;
  * Sets or updates an arbitrary cache with a new value or the result of an update function.
  */
 async function updateCache<D>(valueOrUpdate: ValueOrUpdate<D>, cache: D | null): Promise<D> {
-  // Type guard to check if our value or update is a function
-  function isFunction<D>(value: ValueOrUpdate<D>): value is (prev: D) => D | Promise<D> {
-    return typeof value === 'function';
+  if (typeof valueOrUpdate === 'function') {
+    return (valueOrUpdate as (prev: D) => D | Promise<D>)(cache as D);
   }
-
-  // Type guard to check in case of a function, if its a Promise
-  function returnsPromise<D>(func: (prev: D) => D | Promise<D>): func is (prev: D) => Promise<D> {
-    // Use ReturnType to infer the return type of the function and check if it's a Promise
-    return (func as (prev: D) => Promise<D>) instanceof Promise;
-  }
-
-  if (isFunction(valueOrUpdate)) {
-    // Check if the function returns a Promise
-    if (returnsPromise(valueOrUpdate)) {
-      return valueOrUpdate(cache as D);
-    } else {
-      return valueOrUpdate(cache as D);
-    }
-  } else {
-    return valueOrUpdate;
-  }
+  return valueOrUpdate;
 }
 
 /**
@@ -54,11 +37,19 @@ function checkStoragePermission(storageEnum: StorageEnum): void {
 }
 
 /**
+ * Fallback write ordering for contexts without Web Locks. Queues are shared per storage area and key, so
+ * two stores of the same key in one context also serialize their writes with each other.
+ */
+const localWriteQueues = new Map<string, Promise<unknown>>();
+
+/**
  * Creates a storage area for persisting and exchanging data.
  */
 export function createStorage<D = string>(key: string, fallback: D, config?: StorageConfig<D>): BaseStorage<D> {
   let cache: D | null = null;
   let initedCache = false;
+  /** bumped whenever this context writes the cache: a read issued earlier must not overwrite it */
+  let revision = 0;
   let listeners: Array<() => void> = [];
 
   const storageEnum = config?.storageEnum ?? StorageEnum.Local;
@@ -90,7 +81,7 @@ export function createStorage<D = string>(key: string, fallback: D, config?: Sto
     checkStoragePermission(storageEnum);
     const value = await chrome?.storage[storageEnum].get([key]);
 
-    if (!value) {
+    if (!value || value[key] === undefined) {
       return fallback;
     }
 
@@ -101,24 +92,53 @@ export function createStorage<D = string>(key: string, fallback: D, config?: Sto
     listeners.forEach(listener => listener());
   };
 
-  const write = async (valueOrUpdate: ValueOrUpdate<D>, fresh: boolean) => {
-    if (!initedCache || fresh) {
-      cache = await get();
-    }
-    cache = await updateCache(valueOrUpdate, cache);
-
-    await chrome?.storage[storageEnum].set({ [key]: serialize(cache) });
+  const setCache = (next: D) => {
+    revision++;
+    cache = next;
+    initedCache = true;
     _emitChange();
   };
 
-  // Several windows and the service worker change the same keys (the chat list, as each one's agent saves its
-  // steps): an update made from the value before it holds a lock all of them share, and reads that value afresh
-  // inside it, so that two updates at once both land.
-  const set = async (valueOrUpdate: ValueOrUpdate<D>) => {
-    if (typeof valueOrUpdate !== 'function' || typeof navigator === 'undefined' || !navigator.locks) {
-      return write(valueOrUpdate, false);
+  // Every write takes the key's lock (when Web Locks exist) and an update function reads the stored value
+  // afresh inside it. A plain write takes the lock too: otherwise an update that read before the write can
+  // land after it and bring back what the write replaced.
+  const write = async (valueOrUpdate: ValueOrUpdate<D>, fresh: boolean) => {
+    let next: D;
+    if (typeof valueOrUpdate === 'function') {
+      const base = fresh || !initedCache ? await get() : (cache as D);
+      next = await updateCache(valueOrUpdate, base);
+    } else {
+      next = valueOrUpdate;
     }
-    await navigator.locks.request(`nb-storage:${storageEnum}:${key}`, () => write(valueOrUpdate, true));
+
+    await chrome?.storage[storageEnum].set({ [key]: serialize(next) });
+    setCache(next);
+  };
+
+  const lockName = `nb-storage:${storageEnum}:${key}`;
+  const set = async (valueOrUpdate: ValueOrUpdate<D>) => {
+    const isUpdate = typeof valueOrUpdate === 'function';
+    if (typeof navigator !== 'undefined' && navigator.locks) {
+      await navigator.locks.request(lockName, () => write(valueOrUpdate, isUpdate));
+      return;
+    }
+    // Without Web Locks, writes from this context still queue so two updates cannot overwrite each other.
+    // An update still reads the stored value afresh before applying it, never a possibly stale cache.
+    const previous = localWriteQueues.get(lockName) ?? Promise.resolve();
+    const run = previous.then(
+      () => write(valueOrUpdate, isUpdate),
+      () => write(valueOrUpdate, isUpdate),
+    );
+    const settled = run.then(
+      () => {},
+      () => {},
+    );
+    localWriteQueues.set(lockName, settled);
+    try {
+      await run;
+    } finally {
+      if (localWriteQueues.get(lockName) === settled) localWriteQueues.delete(lockName);
+    }
   };
 
   const subscribe = (listener: () => void) => {
@@ -133,10 +153,11 @@ export function createStorage<D = string>(key: string, fallback: D, config?: Sto
     return cache;
   };
 
+  const initialRevision = revision;
   get().then(data => {
-    cache = data;
-    initedCache = true;
-    _emitChange();
+    // a write or a live change landed while the initial read was in flight: it is newer than this one
+    if (revision !== initialRevision) return;
+    setCache(data);
   });
 
   // Listener for live updates from the browser
@@ -144,13 +165,11 @@ export function createStorage<D = string>(key: string, fallback: D, config?: Sto
     // Check if the key we are listening for is in the changes object
     if (changes[key] === undefined) return;
 
-    const valueOrUpdate: ValueOrUpdate<D> = deserialize(changes[key].newValue);
+    const raw = changes[key].newValue;
+    const next = raw === undefined ? fallback : (deserialize(raw) ?? fallback);
 
-    if (cache === valueOrUpdate) return;
-
-    cache = await updateCache(valueOrUpdate, cache);
-
-    _emitChange();
+    if (cache === next) return;
+    setCache(next);
   }
 
   // Register listener for live updates for our storage area

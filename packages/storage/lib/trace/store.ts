@@ -32,11 +32,12 @@ function done(tx: IDBTransaction): Promise<void> {
   });
 }
 
-let opened: Promise<IDBDatabase> | null = null;
+const opened = new WeakMap<IDBFactory, Promise<IDBDatabase>>();
 
 function openDb(factory: IDBFactory): Promise<IDBDatabase> {
-  if (!opened) {
-    opened = new Promise<IDBDatabase>((resolve, reject) => {
+  let pending = opened.get(factory);
+  if (!pending) {
+    pending = new Promise<IDBDatabase>((resolve, reject) => {
       const req = factory.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
@@ -50,17 +51,18 @@ function openDb(factory: IDBFactory): Promise<IDBDatabase> {
         // another context upgrading the database closes this one; the next call opens it again
         db.onversionchange = () => {
           db.close();
-          opened = null;
+          opened.delete(factory);
         };
         resolve(db);
       };
       req.onerror = () => reject(req.error);
     });
-    opened.catch(() => {
-      opened = null;
+    opened.set(factory, pending);
+    pending.catch(() => {
+      if (opened.get(factory) === pending) opened.delete(factory);
     });
   }
-  return opened;
+  return pending;
 }
 
 export function createTraceStore(factory: IDBFactory | undefined = globalThis.indexedDB): TraceStore {
@@ -92,7 +94,11 @@ export function createTraceStore(factory: IDBFactory | undefined = globalThis.in
         tx.abort();
         return false;
       }
-      for (const entry of entries) tx.objectStore(ENTRIES).add({ ...entry, sessionId });
+      for (const entry of entries) {
+        // an imported file may carry a seq from elsewhere; the store assigns its own
+        const { seq: _seq, ...clean } = entry as TraceEntry & { seq?: number };
+        tx.objectStore(ENTRIES).add({ ...clean, sessionId });
+      }
       for (const blob of blobs) {
         tx.objectStore(BLOBS).put({ key: blobKey(sessionId, blob.hash), ...blob } satisfies StoredBlob);
       }

@@ -672,6 +672,9 @@
       }
     }
   },
+  "bg_errors_taskAlreadyRunning": {
+    "message": "A task is already running for this chat. Wait for it to finish, or stop it first."
+  },
   "bg_cmd_newTask_noTask": {
     "message": "No task provided"
   },

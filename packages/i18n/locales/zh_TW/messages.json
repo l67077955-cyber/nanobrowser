@@ -663,6 +663,9 @@
       }
     }
   },
+  "bg_errors_taskAlreadyRunning": {
+    "message": "這個對話已有任務在執行中。請等它結束，或先停止它。"
+  },
   "bg_cmd_newTask_noTask": {
     "message": "未提供任務"
   },

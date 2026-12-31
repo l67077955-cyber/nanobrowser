@@ -806,6 +806,22 @@ export function jevEndpoint(apiKey: string): { url: string; model: string } {
     : { url: TYPESAFE_URL, model: TYPESAFE_MODEL };
 }
 
+/** Resolves after `ms`, or rejects as soon as the task is cancelled so backoff does not delay it */
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function postJev(
   url: string,
   apiKey: string,
@@ -835,7 +851,7 @@ export async function postJev(
       throw new Error(`Jev request failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     if ([429, 503, 529].includes(response.status) && attempt < 2) {
-      await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
+      await delay(500 * 2 ** attempt, taskSignal);
       continue;
     }
     if (!response.ok) throw new Error(`Jev returned HTTP ${response.status}`);

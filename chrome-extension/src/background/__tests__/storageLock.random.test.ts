@@ -157,7 +157,7 @@ describe('storage updates', () => {
     }
   });
 
-  it('writes a plain value without taking the lock', async () => {
+  it('writes a plain value under the same lock, so an update cannot bring back what it replaced', async () => {
     const locks = makeLocks();
     vi.stubGlobal('navigator', { locks });
     state.rnd = mulberry32(BASE_SEED + 2000);
@@ -167,8 +167,73 @@ describe('storage updates', () => {
 
     await storage.set({ n: 7, tokens: ['whole'] });
 
-    expect(locks.requested).toEqual([]);
+    expect(locks.requested).toEqual([`nb-storage:local:${KEY}`]);
     expect(await storage.get()).toEqual({ n: 7, tokens: ['whole'] });
+  });
+
+  it('does not resurrect a value deleted by a whole-value write that raced with an update', async () => {
+    for (let i = 0; i < ITERATIONS; i++) {
+      const rnd = mulberry32(BASE_SEED + 4000 + i);
+      state.rnd = rnd;
+      state.values.clear();
+      state.listeners.length = 0;
+      vi.stubGlobal('navigator', { locks: makeLocks() });
+
+      const storage = createStorage<Store>(KEY, { n: 0, tokens: [] }, { liveUpdate: true });
+      await inited(storage);
+      await storage.set(prev => ({ n: prev.n + 1, tokens: [...prev.tokens, 'old'] }));
+
+      // the clear is issued first, the update starts while it waits to land (or vice versa)
+      const cleared = storage.set({ n: 0, tokens: [] });
+      const updated = storage.set(prev => ({ n: prev.n + 1, tokens: [...prev.tokens, 'new'] }));
+      await Promise.all([cleared, updated]);
+
+      const stored = await storage.get();
+      // either the update came before the clear and is gone, or after it and only sees the empty value
+      expect(stored.tokens).not.toContain('old');
+      if (stored.tokens.includes('new')) expect(stored.tokens).toEqual(['new']);
+    }
+  });
+
+  it('does not let a late initial read replace a write that landed first', async () => {
+    for (let i = 0; i < ITERATIONS; i++) {
+      const rnd = mulberry32(BASE_SEED + 5000 + i);
+      state.rnd = rnd;
+      state.values.clear();
+      state.listeners.length = 0;
+      vi.stubGlobal('navigator', { locks: makeLocks() });
+
+      const storage = createStorage<Store>(KEY, { n: 0, tokens: [] }, { liveUpdate: true });
+      // no await: the initial read is still in flight when the write starts
+      const write = storage.set(prev => ({ n: prev.n + 1, tokens: [...prev.tokens, 'mine'] }));
+      await write;
+      await new Promise<void>(resolve => setTimeout(resolve, 8));
+      const stored = await storage.get();
+      expect(storage.getSnapshot()).toEqual(stored);
+      expect(stored.tokens).toEqual(['mine']);
+    }
+  });
+
+  it('queues updates without Web Locks and reads fresh, so a late initial read cannot lose one', async () => {
+    for (let i = 0; i < ITERATIONS; i++) {
+      const rnd = mulberry32(BASE_SEED + 6000 + i);
+      state.rnd = rnd;
+      state.values.clear();
+      state.listeners.length = 0;
+      vi.stubGlobal('navigator', {});
+
+      const storage = createStorage<Store>(KEY, { n: 0, tokens: [] }, { liveUpdate: true });
+      // no await: the updates start while the initial read is still in flight
+      const tokens = Array.from({ length: int(rnd, 2, 4) }, (_, k) => `t${k}`);
+      await Promise.all(tokens.map(token => storage.set(prev => ({ n: prev.n + 1, tokens: [...prev.tokens, token] }))));
+      await new Promise<void>(resolve => setTimeout(resolve, 8));
+
+      await inited(storage);
+      const stored = await storage.get();
+      expect(stored.n).toBe(tokens.length);
+      expect([...stored.tokens].sort()).toEqual([...tokens].sort());
+      expect(storage.getSnapshot()).toEqual(stored);
+    }
   });
 
   it('keeps the queue moving after an update throws', async () => {

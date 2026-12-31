@@ -59,6 +59,11 @@ function mayMatch(pattern: CompiledPattern, lower: string): boolean {
   return false;
 }
 
+/** Remove the invisible and compatibility characters that hide a pattern from the regexes */
+function normalizeContent(content: string): string {
+  return content.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '');
+}
+
 /**
  * Sanitize untrusted content by removing dangerous patterns
  * @param content - Raw untrusted content
@@ -75,9 +80,9 @@ export function sanitizeContent(content: string | undefined, strict: boolean = f
     };
   }
 
-  let sanitized = content.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '');
+  let sanitized = normalizeContent(content);
   const detectedThreats = new Set<ThreatType>();
-  let wasModified = false;
+  let replaced = false;
   // what the patterns are looked for in; made again whenever a replacement changes the text
   let lower = sanitized.toLowerCase();
 
@@ -88,7 +93,6 @@ export function sanitizeContent(content: string | undefined, strict: boolean = f
         continue;
       }
 
-      const originalLength = sanitized.length;
       const before = sanitized;
 
       // Check if pattern matches
@@ -100,13 +104,11 @@ export function sanitizeContent(content: string | undefined, strict: boolean = f
         securityPattern.replace.lastIndex = 0;
         sanitized = sanitized.replace(securityPattern.replace, securityPattern.replacement);
 
-        // Track if content was modified
-        if (sanitized.length !== originalLength) {
-          wasModified = true;
-          logger.debug(`Sanitized ${securityPattern.type}: ${securityPattern.description}`);
-        }
+        // Track if a pattern changed the content, whether or not the length changed
         if (sanitized !== before) {
+          replaced = true;
           lower = sanitized.toLowerCase();
+          logger.debug(`Sanitized ${securityPattern.type}: ${securityPattern.description}`);
         }
       }
     } catch (error) {
@@ -116,7 +118,7 @@ export function sanitizeContent(content: string | undefined, strict: boolean = f
   }
 
   // Clean up any double spaces or empty lines created by replacements
-  if (wasModified) {
+  if (replaced) {
     sanitized = sanitized
       .replace(/[^\S\r\n]+/g, ' ') // Collapse spaces/tabs only
       .replace(/\n{3,}/g, '\n\n') // Reduce 3+ blank lines to 2
@@ -129,7 +131,7 @@ export function sanitizeContent(content: string | undefined, strict: boolean = f
   return {
     sanitized,
     threats: Array.from(detectedThreats),
-    modified: wasModified,
+    modified: sanitized !== content,
   };
 }
 
@@ -145,8 +147,11 @@ export function detectThreats(content: string, strict: boolean = false): ThreatT
     return [];
   }
 
+  // Same normalization as sanitizeContent: zero-width and full-width characters must not hide a threat
+  const normalized = normalizeContent(content);
+  if (normalized.trim() === '') return [];
   const detectedThreats = new Set<ThreatType>();
-  const lower = content.toLowerCase();
+  const lower = normalized.toLowerCase();
 
   for (const securityPattern of patternsFor(strict)) {
     try {
@@ -155,7 +160,7 @@ export function detectThreats(content: string, strict: boolean = false): ThreatT
       }
 
       securityPattern.probe.lastIndex = 0;
-      if (securityPattern.probe.test(content)) {
+      if (securityPattern.probe.test(normalized)) {
         detectedThreats.add(securityPattern.type);
         logger.debug(`Threat detected: ${securityPattern.type} - ${securityPattern.description}`);
       }

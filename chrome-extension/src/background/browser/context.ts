@@ -357,76 +357,62 @@ export default class BrowserContext {
   ): Promise<void> {
     const { waitForUpdate = true, waitForActivation = true, timeoutMs = 5000 } = options;
 
-    const promises: Promise<void>[] = [];
-
-    if (waitForUpdate) {
-      const updatePromise = new Promise<void>(resolve => {
-        let hasUrl = false;
-        let hasTitle = false;
-        let isComplete = false;
-
-        const onUpdatedHandler = (updatedTabId: number, changeInfo: chrome.tabs.TabChangeInfo) => {
-          if (updatedTabId !== tabId) return;
-
-          if (changeInfo.url) hasUrl = true;
-          if (changeInfo.title) hasTitle = true;
-          if (changeInfo.status === 'complete') isComplete = true;
-
-          // Resolve when we have all the information we need
-          if (hasUrl && hasTitle && isComplete) {
-            chrome.tabs.onUpdated.removeListener(onUpdatedHandler);
-            resolve();
-          }
-        };
-        chrome.tabs.onUpdated.addListener(onUpdatedHandler);
-
-        // Check current state
-        chrome.tabs.get(tabId).then(tab => {
-          if (tab.url) hasUrl = true;
-          if (tab.title) hasTitle = true;
-          if (tab.status === 'complete') isComplete = true;
-
-          if (hasUrl && hasTitle && isComplete) {
-            chrome.tabs.onUpdated.removeListener(onUpdatedHandler);
-            resolve();
-          }
-        });
-      });
-      promises.push(updatePromise);
-    }
-
-    if (waitForActivation) {
-      const activatedPromise = new Promise<void>(resolve => {
-        const onActivatedHandler = (activeInfo: chrome.tabs.TabActiveInfo) => {
-          if (activeInfo.tabId === tabId) {
-            chrome.tabs.onActivated.removeListener(onActivatedHandler);
-            resolve();
-          }
-        };
-        chrome.tabs.onActivated.addListener(onActivatedHandler);
-
-        // Check current state
-        chrome.tabs.get(tabId).then(tab => {
-          if (tab.active) {
-            chrome.tabs.onActivated.removeListener(onActivatedHandler);
-            resolve();
-          }
-        });
-      });
-      promises.push(activatedPromise);
-    }
-
     // a tab that is still loading after the wait is used as it is: most of the page is usually there
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<void>(resolve => {
-      timer = setTimeout(() => {
-        logger.warning(`Tab ${tabId} still loading after ${timeoutMs} ms, going on`);
-        resolve();
-      }, timeoutMs);
-    });
+    await new Promise<void>(resolve => {
+      let finished = false;
+      let hasUrl = false;
+      let hasTitle = false;
+      let isComplete = false;
+      let updateDone = !waitForUpdate;
+      let activationDone = !waitForActivation;
 
-    await Promise.race([Promise.all(promises), timeoutPromise]);
-    clearTimeout(timer);
+      const check = () => {
+        if (!finished && updateDone && activationDone) finish(false);
+      };
+      const onUpdatedHandler = (updatedTabId: number, changeInfo: chrome.tabs.TabChangeInfo) => {
+        if (updatedTabId !== tabId) return;
+        if (changeInfo.url) hasUrl = true;
+        if (changeInfo.title) hasTitle = true;
+        if (changeInfo.status === 'complete') isComplete = true;
+        if (hasUrl && hasTitle && isComplete) updateDone = true;
+        check();
+      };
+      const onActivatedHandler = (activeInfo: chrome.tabs.TabActiveInfo) => {
+        if (activeInfo.tabId !== tabId) return;
+        activationDone = true;
+        check();
+      };
+
+      const finish = (timedOut: boolean) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        if (waitForUpdate) chrome.tabs.onUpdated.removeListener(onUpdatedHandler);
+        if (waitForActivation) chrome.tabs.onActivated.removeListener(onActivatedHandler);
+        if (timedOut) logger.warning(`Tab ${tabId} still loading after ${timeoutMs} ms, going on`);
+        resolve();
+      };
+
+      if (waitForUpdate) chrome.tabs.onUpdated.addListener(onUpdatedHandler);
+      if (waitForActivation) chrome.tabs.onActivated.addListener(onActivatedHandler);
+      const timer = setTimeout(() => finish(true), timeoutMs);
+
+      // Check current state. A tab closed while waiting is done waiting, not an unhandled rejection.
+      chrome.tabs.get(tabId).then(
+        tab => {
+          if (finished) return;
+          if (waitForUpdate) {
+            if (tab.url) hasUrl = true;
+            if (tab.title) hasTitle = true;
+            if (tab.status === 'complete') isComplete = true;
+            if (hasUrl && hasTitle && isComplete) updateDone = true;
+          }
+          if (waitForActivation && tab.active) activationDone = true;
+          check();
+        },
+        () => finish(false),
+      );
+    });
   }
 
   /** Waits, at most timeoutMs, until the tab has a web address */

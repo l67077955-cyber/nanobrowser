@@ -663,6 +663,9 @@
       }
     }
   },
+  "bg_errors_taskAlreadyRunning": {
+    "message": "Já há uma tarefa em execução neste chat. Aguarde-a terminar ou pare-a primeiro."
+  },
   "bg_cmd_newTask_noTask": {
     "message": "Nenhuma tarefa fornecida"
   },

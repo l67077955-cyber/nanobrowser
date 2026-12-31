@@ -65,6 +65,24 @@ function tooManyAgents(): Error {
   return new Error(t('bg_errors_tooManyAgents', [String(MAX_RUNNING)]));
 }
 
+/** A chat has one agent at work at a time: a second start waits or is refused */
+function taskAlreadyRunning(): Error {
+  return new Error(t('bg_errors_taskAlreadyRunning'));
+}
+
+/**
+ * Stops the task of an instance, if it is active, and waits for its loop to finish. A start that is still
+ * being set up is told to stop as soon as its executor exists.
+ */
+async function endRunningInstance(instance: Instance | undefined): Promise<void> {
+  if (!instance) return;
+  if (instance.active) {
+    instance.stopping = true;
+    await instance.executor?.cancel();
+  }
+  await instance.run?.catch(() => {});
+}
+
 const SIDE_PANEL_URL = chrome.runtime.getURL('side-panel/index.html');
 const OPTIONS_URL = chrome.runtime.getURL('options/index.html');
 
@@ -89,8 +107,9 @@ chrome.debugger.onDetach.addListener(async (source, reason) => {
   if (reason === 'canceled_by_user') {
     for (const instance of instances.values()) {
       if (instance.browserContext.currentTabId !== source.tabId) continue;
-      instance.executor?.cancel();
-      await instance.browserContext.cleanup();
+      // wait for the run's own terminal cleanup: cleaning up beside the still-running loop could detach
+      // pages while it still works, and would race its own cleanup
+      await endRunningInstance(instance);
     }
   }
 });
@@ -270,10 +289,12 @@ chrome.runtime.onConnect.addListener(port => {
             logger.info('new_task', message.tabId, message.task);
             // a new chat in this panel replaces the task it showed; the agents of other panels go on
             const before = shownInstance(port);
-            if (before?.source === 'panel' && before.active) await before.executor?.cancel();
-            if (runningInstances().length >= MAX_RUNNING) throw tooManyAgents();
+            if (before?.source === 'panel') await endRunningInstance(before);
             const instance = instances.get(message.taskId) ?? newInstance(message.taskId, 'panel');
+            if (instance !== before) await endRunningInstance(instance);
+            // the executor of an ended chat is not reused for a new task
             await instance.executor?.cancel();
+            if (runningInstances().length >= MAX_RUNNING) throw tooManyAgents();
             await startForPanel(instance, port, async () => {
               await placeInstance(instance, message.tabId);
               return setupExecutor(instance, message.task, null, { trigger: 'new task' });
@@ -306,7 +327,16 @@ chrome.runtime.onConnect.addListener(port => {
             logger.info('follow_up_task', message.tabId, message.task, continues ? '(continues)' : '');
 
             const instance = instances.get(message.taskId) ?? newInstance(message.taskId, 'panel');
-            if (!instance.active && runningInstances().length >= MAX_RUNNING) throw tooManyAgents();
+            // A message that reaches the follow-up handler while the task runs is taken in by it, as a steer.
+            // If the run is starting or winding down, wait for it to end before starting this one.
+            while (instance.active) {
+              if (instance.executor?.steer(message.task)) {
+                logger.info('steer (follow_up_task)', message.task);
+                return;
+              }
+              await instance.run?.catch(() => {});
+            }
+            if (runningInstances().length >= MAX_RUNNING) throw tooManyAgents();
             await startForPanel(instance, port, async () => {
               const context = instance.browserContext;
               await context.resumeLastTab().catch(error => logger.warning('resumeLastTab failed', error));
@@ -432,22 +462,27 @@ chrome.runtime.onConnect.addListener(port => {
             if (!message.historySessionId)
               return port.postMessage({ type: 'error', error: t('bg_cmd_replay_noHistory') });
             logger.info('replay', message.tabId, message.taskId, message.historySessionId);
-            if (runningInstances().length >= MAX_RUNNING) throw tooManyAgents();
 
             const instance = instances.get(message.taskId) ?? newInstance(message.taskId, 'panel');
             try {
-              // Switch to the specified tab
-              await instance.browserContext.switchTab(message.tabId);
-              // Setup executor with the new taskId and a dummy task description
+              await endRunningInstance(instance);
               await instance.executor?.cancel();
-              const executor = await setupExecutor(instance, message.task, null, { trigger: 'replay' });
-              instance.executor = executor;
-              showIn(port, instance);
-              subscribeToExecutorEvents(instance, executor);
-
-              // Run replayHistory with the history session ID
-              const result = await executor.replayHistory(message.historySessionId);
-              logger.debug('replay execution result', message.tabId, result);
+              if (runningInstances().length >= MAX_RUNNING) throw tooManyAgents();
+              await startForPanel(
+                instance,
+                port,
+                async () => {
+                  // Switch to the specified tab
+                  await instance.browserContext.switchTab(message.tabId);
+                  // Setup executor with the new taskId and a dummy task description
+                  return setupExecutor(instance, message.task, null, { trigger: 'replay' });
+                },
+                async executor => {
+                  // Run replayHistory with the history session ID
+                  const result = await executor.replayHistory(message.historySessionId);
+                  logger.debug('replay execution result', message.tabId, result);
+                },
+              );
             } catch (error) {
               logger.error('Replay failed:', error);
               return port.postMessage({
@@ -527,27 +562,30 @@ async function startForPanel(
   instance: Instance,
   port: chrome.runtime.Port,
   prepare: () => Promise<Executor>,
+  runExecutor: (executor: Executor) => Promise<unknown> = executor => executor.execute(),
 ): Promise<void> {
+  // a chat has one agent at work at a time: starting another while one is active would drive its browser
+  // context and memory from two loops at once
+  if (instance.active || instance.run) throw taskAlreadyRunning();
   instance.source = 'panel';
   instance.active = true;
+  instance.stopping = false;
   showIn(port, instance);
   instance.waitingFor = null;
   // the chat of this task is marked as running, so that a task lost with the browser is known to be unfinished
   void chatHistoryStore.setSessionTaskState(instance.taskId, 'running').catch(error => {
     logger.error('Failed to mark the task as running:', error);
   });
-  let executor: Executor;
-  try {
+  let executor: Executor | null = null;
+  const started = (async () => {
     executor = await prepare();
-  } catch (error) {
-    instance.active = false;
-    // the task never ran: the chat is not left marked as running
-    void chatHistoryStore.setSessionTaskState(instance.taskId, undefined).catch(() => {});
-    throw error;
-  }
-  instance.executor = executor;
-  subscribeToExecutorEvents(instance, executor);
-  const run = executor.execute().finally(() => {
+    instance.executor = executor;
+    subscribeToExecutorEvents(instance, executor);
+    // a stop asked for while the executor was being set up still stops it before a step is taken
+    if (instance.stopping) await executor.cancel();
+    await runExecutor(executor);
+  })();
+  const run = started.finally(() => {
     if (instance.run === run) {
       instance.run = null;
       instance.active = false;
@@ -560,7 +598,7 @@ async function startForPanel(
   });
   instance.run = run;
   await run;
-  void updateMemories(instance, executor);
+  if (executor) void updateMemories(instance, executor);
 }
 
 /**
@@ -715,6 +753,14 @@ async function startRemoteTask(task: string): Promise<string> {
 async function runScheduledTask(entry: ScheduledTask): Promise<ScheduledRunEnd | null> {
   if (runningInstances().length >= MAX_RUNNING) return null;
   const session = await chatHistoryStore.createSession(`Scheduled · ${entry.task}`.slice(0, 60));
+  // another agent may have started while the session was being created: reserve the slot now, with no await
+  // between the check and the instance counting as active
+  if (runningInstances().length >= MAX_RUNNING) {
+    await chatHistoryStore
+      .deleteSession(session.id)
+      .catch(error => logger.warning('Could not drop unused session:', error));
+    return null;
+  }
   const taskId = session.id;
   const instance = newInstance(taskId, 'scheduled');
   instance.active = true;
@@ -1146,9 +1192,16 @@ function subscribeToExecutorEvents(instance: Instance, executor: Executor) {
   executor.clearExecutionEvents();
 
   executor.subscribeExecutionEvents(async event => {
-    // An executor that was taken over winds down on its own time: its late "stopped" must not land in the chat
-    // of the task that replaced it, nor its cleanup detach the pages that task now works on
-    if (executor !== instance.executor) return;
+    const terminal =
+      event.state === ExecutionState.TASK_OK ||
+      event.state === ExecutionState.TASK_FAIL ||
+      event.state === ExecutionState.TASK_CANCEL;
+    // An executor that was taken over winds down on its own time: its late events must not land in the chat
+    // of the task that replaced it, but its terminal event still has to detach its pages.
+    if (executor !== instance.executor) {
+      if (terminal) await executor.cleanup();
+      return;
+    }
     const panelTask = instance.source === 'panel';
     if (panelTask && (event.state === ExecutionState.ACT_CONFIRM || event.state === ExecutionState.ACT_ASK)) {
       instance.waitingFor = { state: event.state, details: event.data.details, meta: event.data.meta };
@@ -1190,11 +1243,7 @@ function subscribeToExecutorEvents(instance: Instance, executor: Executor) {
       }
     }
 
-    if (
-      event.state === ExecutionState.TASK_OK ||
-      event.state === ExecutionState.TASK_FAIL ||
-      event.state === ExecutionState.TASK_CANCEL
-    ) {
+    if (terminal) {
       await executor.cleanup();
       void instance.trace?.flush();
     }

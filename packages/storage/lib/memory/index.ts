@@ -32,24 +32,29 @@ export const memoryStore = {
     return (await storage.get())?.entries ?? [];
   },
 
-  /** Returns null without storing when the text looks like a credential */
+  /** Returns null without storing when the text is empty or looks like a credential */
   async add(content: string): Promise<MemoryEntry | null> {
-    if (looksSecret(content)) return null;
+    const text = content.trim();
+    if (!text || looksSecret(text)) return null;
     const now = Date.now();
-    const entry: MemoryEntry = { id: crypto.randomUUID(), content: content.trim(), createdAt: now, updatedAt: now };
+    const entry: MemoryEntry = { id: crypto.randomUUID(), content: text, createdAt: now, updatedAt: now };
     await storage.set(prev => ({ entries: [...(prev?.entries ?? []), entry] }));
     return entry;
   },
 
-  /** Returns false without storing when the text looks like a credential */
+  /** Returns false without storing when the text is empty, looks like a credential or the entry is gone */
   async update(id: string, content: string): Promise<boolean> {
-    if (looksSecret(content)) return false;
+    const text = content.trim();
+    if (!text || looksSecret(text)) return false;
+    let found = false;
     await storage.set(prev => ({
-      entries: (prev?.entries ?? []).map(e =>
-        e.id === id ? { ...e, content: content.trim(), updatedAt: Date.now() } : e,
-      ),
+      entries: (prev?.entries ?? []).map(e => {
+        if (e.id !== id) return e;
+        found = true;
+        return { ...e, content: text, updatedAt: Date.now() };
+      }),
     }));
-    return true;
+    return found;
   },
 
   async remove(id: string): Promise<void> {

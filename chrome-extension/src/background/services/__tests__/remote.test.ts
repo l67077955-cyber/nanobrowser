@@ -135,6 +135,18 @@ describe('RemoteControl', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('ignores messages that are not JSON objects', async () => {
+    const run = vi.fn(async () => ({}));
+    const { remote, sockets } = setup({ run_task: run });
+    remote.apply(CONFIG);
+    sockets[0].receive({ type: 'hello_ack' });
+    expect(() => sockets[0].onmessage?.({ data: 'null' })).not.toThrow();
+    expect(() => sockets[0].onmessage?.({ data: '[]' })).not.toThrow();
+    expect(() => sockets[0].onmessage?.({ data: '"text"' })).not.toThrow();
+    await settle();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('answers pings', () => {
     const { remote, sockets } = setup();
     remote.apply(CONFIG);

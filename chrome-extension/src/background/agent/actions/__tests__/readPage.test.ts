@@ -61,3 +61,21 @@ describe('read_page', () => {
     expect(result.extractedContent).toContain('act_readPage_empty');
   });
 });
+
+describe('search_google', () => {
+  it('encodes the query in the Google URL so characters like & and # stay part of the query', async () => {
+    const navigateTo = vi.fn(async () => {});
+    const context = {
+      emitEvent: vi.fn(),
+      options: { useVision: false },
+      controller: new AbortController(),
+      browserContext: { navigateTo },
+    } as unknown as AgentContext;
+    const action = new ActionBuilder(context, {} as BaseChatModel, null)
+      .buildDefaultActions()
+      .find(a => a.name() === 'search_google');
+    if (!action) throw new Error('search_google is not registered');
+    await action.call({ query: 'a&b #c 中文' });
+    expect(navigateTo).toHaveBeenCalledWith('https://www.google.com/search?q=a%26b%20%23c%20%E4%B8%AD%E6%96%87');
+  });
+});

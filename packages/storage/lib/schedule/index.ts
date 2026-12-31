@@ -81,8 +81,13 @@ export function parseRepeat(text: string, now = Date.now()): Repeat | null {
       const time = match && parseTime(match[4]);
       if (!match || !time) return null;
       const [hours, minutes] = time.split(':').map(Number);
-      const at = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), hours, minutes).getTime();
-      return Number.isNaN(at) ? null : { kind: 'once', at };
+      const year = Number(match[1]);
+      const month = Number(match[2]) - 1;
+      const day = Number(match[3]);
+      const date = new Date(year, month, day, hours, minutes);
+      // Date rolls invalid calendar dates (Feb 31) into the next month; refuse them instead of guessing.
+      if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) return null;
+      return Number.isNaN(date.getTime()) ? null : { kind: 'once', at: date.getTime() };
     }
     default:
       return null;

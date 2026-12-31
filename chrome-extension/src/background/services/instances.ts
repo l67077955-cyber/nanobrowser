@@ -32,6 +32,8 @@ export type Instance = {
   waitingFor: WaitingFor | null;
   /** from the moment the task is asked for until its run has ended, set up included */
   active: boolean;
+  /** stop was asked for while this task was still being set up */
+  stopping: boolean;
   /** the run under way, until it has ended */
   run: Promise<void> | null;
   /** a browser window opened for this agent alone, as another agent worked in the one it would have used */
@@ -66,6 +68,7 @@ export function newInstance(
     viewer: null,
     waitingFor: null,
     active: false,
+    stopping: false,
     run: null,
     windowId: null,
     trace: null,

@@ -158,7 +158,8 @@ export class RemoteControl {
     socket.onmessage = event => {
       if (this.socket !== socket) return;
       this.lastSeen = Date.now();
-      void this.handleMessage(event.data);
+      // handleMessage catches handler errors, but an unexpected failure must not become an unhandled rejection
+      void this.handleMessage(event.data).catch(error => logger.warning('failed to handle a bridge message', error));
     };
     socket.onerror = () => {
       // onclose follows and does the work
@@ -201,7 +202,9 @@ export class RemoteControl {
   private async handleMessage(data: unknown): Promise<void> {
     let message: { type?: string; id?: unknown; method?: unknown; params?: unknown };
     try {
-      message = JSON.parse(String(data));
+      const parsed: unknown = JSON.parse(String(data));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      message = parsed;
     } catch {
       return;
     }

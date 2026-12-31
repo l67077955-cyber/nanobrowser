@@ -159,6 +159,25 @@ describe('TraceRecorder', () => {
     expect(JSON.stringify(blobs)).toContain('left out of the trace');
   });
 
+  it('returns the response before its body is read, and a flush waits for the recorded body', async () => {
+    const { store, entries, blobs } = memoryStore();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    const fetchImpl = vi.fn(async () => new Response(stream, { status: 200 })) as unknown as typeof fetch;
+    const recorder = new TraceRecorder('chat-1', { store, fetchImpl });
+    const response = await recorder.fetch('https://jev.example/v1', { body: '{}' });
+    expect(response.status).toBe(200);
+    controller.enqueue(new TextEncoder().encode('{"ok":true}'));
+    controller.close();
+    await recorder.flush();
+    const http = entries.find(entry => entry.kind === 'http');
+    expect(blobValue(blobs, http?.kind === 'http' ? http.response : undefined)).toEqual({ ok: true });
+  });
+
   it('records a request that failed and lets the error through', async () => {
     const { store, entries } = memoryStore();
     const fetchImpl = vi.fn(async () => {

@@ -11,6 +11,7 @@ import {
   interpretAnswers,
   JevDecisionEngine,
   parseBoxAnswer,
+  postJev,
   searchAlreadySubmitted,
   shortlistCandidates,
   targetFloor,
@@ -871,5 +872,19 @@ describe('Jev 1.14 visual box clicking', () => {
     const req = buildBoxRequest(canvasState(), 'Click frame', [], 'jev-latest') as Record<string, unknown>;
     expect(req.assets).toBeDefined();
     expect((req.questions as Record<string, { type: string }>).box_target.type).toBe('box');
+  });
+});
+
+describe('postJev backoff', () => {
+  it('stops waiting as soon as the task is cancelled during a retry delay', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response('', { status: 429 }));
+    const controller = new AbortController();
+    const started = Date.now();
+    const pending = postJev('https://example.com', 'sk-test', {}, controller.signal, fetchImpl);
+    setTimeout(() => controller.abort(new DOMException('Aborted', 'AbortError')), 20);
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(Date.now() - started).toBeLessThan(400);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });

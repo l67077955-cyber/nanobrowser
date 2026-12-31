@@ -34,41 +34,49 @@ const storage = createStorage<AnalyticsSettingsConfig>('analytics-settings', DEF
 export const analyticsSettingsStore: AnalyticsSettingsStorage = {
   ...storage,
   async updateSettings(settings: Partial<AnalyticsSettingsConfig>) {
-    const currentSettings = (await storage.get()) || DEFAULT_ANALYTICS_SETTINGS;
-    const updatedSettings = {
-      ...currentSettings,
+    await storage.set(prev => ({
+      ...(prev || DEFAULT_ANALYTICS_SETTINGS),
       ...settings,
-    };
-
-    await storage.set(updatedSettings);
+    }));
   },
   async getSettings() {
     const settings = await storage.get();
-
-    // If no anonymousUserId exists, generate one
-    if (!settings?.anonymousUserId) {
-      const newSettings = {
+    if (settings?.anonymousUserId) {
+      return {
         ...DEFAULT_ANALYTICS_SETTINGS,
         ...settings,
-        anonymousUserId: generateAnonymousUserId(),
       };
-      await storage.set(newSettings);
-      return newSettings;
     }
 
-    return {
-      ...DEFAULT_ANALYTICS_SETTINGS,
-      ...settings,
-    };
+    // Two callers finding no user ID must not generate two IDs and overwrite each other: the check and the
+    // assignment happen in the same locked update.
+    let resolved!: AnalyticsSettingsConfig;
+    await storage.set(prev => {
+      const current = {
+        ...DEFAULT_ANALYTICS_SETTINGS,
+        ...(prev || {}),
+      };
+      if (current.anonymousUserId) {
+        resolved = current;
+        return current;
+      }
+      resolved = {
+        ...current,
+        anonymousUserId: generateAnonymousUserId(),
+      };
+      return resolved;
+    });
+    return resolved;
   },
   async resetToDefaults() {
     // Keep the same user ID when resetting to defaults
-    const currentSettings = await storage.get();
-    const resetSettings = {
-      ...DEFAULT_ANALYTICS_SETTINGS,
-      anonymousUserId: currentSettings?.anonymousUserId || generateAnonymousUserId(),
-    };
-    await storage.set(resetSettings);
+    await storage.set(prev => {
+      const current = prev || DEFAULT_ANALYTICS_SETTINGS;
+      return {
+        ...DEFAULT_ANALYTICS_SETTINGS,
+        anonymousUserId: current.anonymousUserId || generateAnonymousUserId(),
+      };
+    });
   },
   generateAnonymousUserId,
 };

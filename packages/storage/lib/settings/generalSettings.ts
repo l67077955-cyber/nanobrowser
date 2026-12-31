@@ -82,18 +82,20 @@ const storage = createStorage<GeneralSettingsConfig>('general-settings', DEFAULT
 export const generalSettingsStore: GeneralSettingsStorage = {
   ...storage,
   async updateSettings(settings: Partial<GeneralSettingsConfig>) {
-    const currentSettings = (await storage.get()) || DEFAULT_GENERAL_SETTINGS;
-    const updatedSettings = {
-      ...currentSettings,
-      ...settings,
-    };
+    // Read, merge and write inside the storage lock; a get/set pair outside it loses concurrent updates.
+    await storage.set(prev => {
+      const updatedSettings = {
+        ...(prev || DEFAULT_GENERAL_SETTINGS),
+        ...settings,
+      };
 
-    // If useVision is true, displayHighlights must also be true
-    if (updatedSettings.useVision && !updatedSettings.displayHighlights) {
-      updatedSettings.displayHighlights = true;
-    }
+      // If useVision is true, displayHighlights must also be true
+      if (updatedSettings.useVision && !updatedSettings.displayHighlights) {
+        updatedSettings.displayHighlights = true;
+      }
 
-    await storage.set(updatedSettings);
+      return updatedSettings;
+    });
   },
   async getSettings() {
     const settings = await storage.get();

@@ -630,7 +630,8 @@ export class DOMElementNode extends DOMBaseNode {
         }
 
         // Escape special characters in attribute names
-        const safeAttribute = attribute.replace(':', '\\:');
+        const safeAttribute = attribute.replace(/:/g, '\\:');
+        const escapeValue = (text: string) => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
         // Handle different value cases
         if (value === '') {
@@ -639,11 +640,9 @@ export class DOMElementNode extends DOMBaseNode {
           // Use contains for values with special characters
           // Regex-substitute any whitespace with a single space, then trim
           const collapsedValue = value.replace(/\s+/g, ' ').trim();
-          // Escape embedded double-quotes
-          const safeValue = collapsedValue.replace(/"/g, '\\"');
-          cssSelector += `[${safeAttribute}*="${safeValue}"]`;
+          cssSelector += `[${safeAttribute}*="${escapeValue(collapsedValue)}"]`;
         } else {
-          cssSelector += `[${safeAttribute}="${value}"]`;
+          cssSelector += `[${safeAttribute}="${escapeValue(value)}"]`;
         }
       }
 

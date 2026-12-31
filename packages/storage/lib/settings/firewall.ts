@@ -52,11 +52,10 @@ const storage = createStorage<FirewallConfig>('firewall-settings', DEFAULT_FIREW
 export const firewallStore: FirewallStorage = {
   ...storage,
   async updateFirewall(settings: Partial<FirewallConfig>) {
-    const currentSettings = (await storage.get()) || DEFAULT_FIREWALL_SETTINGS;
-    await storage.set({
-      ...currentSettings,
+    await storage.set(prev => ({
+      ...(prev || DEFAULT_FIREWALL_SETTINGS),
       ...settings,
-    });
+    }));
   },
   async getFirewall() {
     const settings = await storage.get();
@@ -67,46 +66,64 @@ export const firewallStore: FirewallStorage = {
   },
   async addToAllowList(url: string) {
     const normalizedUrl = normalizeSiteEntry(url);
-    const currentSettings = await this.getFirewall();
-    if (!normalizedUrl || currentSettings.allowList.includes(normalizedUrl)) {
-      return false;
-    }
-
-    // An entry lives on one list only; adding it here takes it off the other
-    const moved = currentSettings.denyList.includes(normalizedUrl);
-    await this.updateFirewall({
-      allowList: [...currentSettings.allowList, normalizedUrl],
-      denyList: currentSettings.denyList.filter(item => item !== normalizedUrl),
+    if (!normalizedUrl) return false;
+    let moved = false;
+    await storage.set(prev => {
+      const current = prev || DEFAULT_FIREWALL_SETTINGS;
+      if (current.allowList.includes(normalizedUrl)) {
+        moved = false;
+        return current;
+      }
+      // An entry lives on one list only; adding it here takes it off the other
+      moved = current.denyList.includes(normalizedUrl);
+      return {
+        ...current,
+        allowList: [...current.allowList, normalizedUrl],
+        denyList: current.denyList.filter(item => item !== normalizedUrl),
+      };
     });
     return moved;
   },
   async removeFromAllowList(url: string) {
     const normalizedUrl = normalizeSiteEntry(url);
-    const currentSettings = await this.getFirewall();
-    await this.updateFirewall({
-      allowList: currentSettings.allowList.filter(item => item !== normalizedUrl),
+    await storage.set(prev => {
+      const current = prev || DEFAULT_FIREWALL_SETTINGS;
+      if (!current.allowList.includes(normalizedUrl)) return current;
+      return {
+        ...current,
+        allowList: current.allowList.filter(item => item !== normalizedUrl),
+      };
     });
   },
   async addToDenyList(url: string) {
     const normalizedUrl = normalizeSiteEntry(url);
-    const currentSettings = await this.getFirewall();
-    if (!normalizedUrl || currentSettings.denyList.includes(normalizedUrl)) {
-      return false;
-    }
-
-    // An entry lives on one list only; adding it here takes it off the other
-    const moved = currentSettings.allowList.includes(normalizedUrl);
-    await this.updateFirewall({
-      denyList: [...currentSettings.denyList, normalizedUrl],
-      allowList: currentSettings.allowList.filter(item => item !== normalizedUrl),
+    if (!normalizedUrl) return false;
+    let moved = false;
+    await storage.set(prev => {
+      const current = prev || DEFAULT_FIREWALL_SETTINGS;
+      if (current.denyList.includes(normalizedUrl)) {
+        moved = false;
+        return current;
+      }
+      // An entry lives on one list only; adding it here takes it off the other
+      moved = current.allowList.includes(normalizedUrl);
+      return {
+        ...current,
+        denyList: [...current.denyList, normalizedUrl],
+        allowList: current.allowList.filter(item => item !== normalizedUrl),
+      };
     });
     return moved;
   },
   async removeFromDenyList(url: string) {
     const normalizedUrl = normalizeSiteEntry(url);
-    const currentSettings = await this.getFirewall();
-    await this.updateFirewall({
-      denyList: currentSettings.denyList.filter(item => item !== normalizedUrl),
+    await storage.set(prev => {
+      const current = prev || DEFAULT_FIREWALL_SETTINGS;
+      if (!current.denyList.includes(normalizedUrl)) return current;
+      return {
+        ...current,
+        denyList: current.denyList.filter(item => item !== normalizedUrl),
+      };
     });
   },
 };

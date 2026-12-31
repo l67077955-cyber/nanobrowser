@@ -23,6 +23,8 @@ export type RunScheduled = (task: ScheduledTask) => Promise<ScheduledRunEnd | nu
  */
 export class Scheduler {
   private readonly running = new Set<string>();
+  private syncPromise: Promise<void> | null = null;
+  private syncAgain = false;
 
   constructor(private readonly run: RunScheduled) {}
 
@@ -34,8 +36,26 @@ export class Scheduler {
     void this.sync();
   }
 
-  /** Make the alarms match the stored tasks */
-  async sync(): Promise<void> {
+  /** Make the alarms match the stored tasks; overlapping syncs run one after another against the latest state */
+  sync(): Promise<void> {
+    if (this.syncPromise) {
+      this.syncAgain = true;
+      return this.syncPromise;
+    }
+    this.syncPromise = (async () => {
+      try {
+        do {
+          this.syncAgain = false;
+          await this.syncOnce();
+        } while (this.syncAgain);
+      } finally {
+        this.syncPromise = null;
+      }
+    })();
+    return this.syncPromise;
+  }
+
+  private async syncOnce(): Promise<void> {
     try {
       const tasks = await scheduleStore.getAll();
       const alarms = await chrome.alarms.getAll();
@@ -59,19 +79,28 @@ export class Scheduler {
   }
 
   private async fire(id: string): Promise<void> {
+    // Reserve the slot before the first await: two alarms for the same task must not both pass this check
     if (this.running.has(id)) return;
-    const task = await scheduleStore.get(id);
-    if (!task || !task.enabled) return;
     this.running.add(id);
+    let task: ScheduledTask | undefined;
     try {
+      task = await scheduleStore.get(id);
+      if (!task || !task.enabled) return;
       const startedAt = Date.now();
-      const end = await this.run(task);
-      if (!end) {
-        logger.info('Browser busy, trying again later', id);
-        await scheduleStore.update(id, { nextRunAt: Date.now() + BUSY_RETRY_MS });
+      let end: ScheduledRunEnd | null;
+      try {
+        end = await this.run(task);
+      } catch (error) {
+        logger.error('Scheduled run failed:', error);
+        await this.recordFailure(task, error);
         return;
       }
-      await scheduleStore.update(id, {
+      if (!end) {
+        logger.info('Browser busy, trying again later', id);
+        await this.tryUpdate(id, { nextRunAt: Date.now() + BUSY_RETRY_MS });
+        return;
+      }
+      await this.tryUpdate(id, {
         lastRunAt: startedAt,
         lastStatus: end.status,
         lastResult: end.result.slice(0, 2000),
@@ -82,14 +111,27 @@ export class Scheduler {
       });
     } catch (error) {
       logger.error('Scheduled run failed:', error);
-      await scheduleStore.update(id, {
-        lastRunAt: Date.now(),
-        lastStatus: 'failed',
-        lastResult: error instanceof Error ? error.message : String(error),
-        nextRunAt: nextRun(task.repeat, Date.now()),
-      });
+      if (task) await this.recordFailure(task, error);
     } finally {
       this.running.delete(id);
+    }
+  }
+
+  private async recordFailure(task: ScheduledTask, error: unknown): Promise<void> {
+    await this.tryUpdate(task.id, {
+      lastRunAt: Date.now(),
+      lastStatus: 'failed',
+      lastResult: error instanceof Error ? error.message : String(error),
+      nextRunAt: nextRun(task.repeat, Date.now()),
+    });
+  }
+
+  /** A storage write that fails is logged; the alarm firing is not awaited by anyone, so it must not reject */
+  private async tryUpdate(id: string, change: Partial<Omit<ScheduledTask, 'id'>>): Promise<void> {
+    try {
+      await scheduleStore.update(id, change);
+    } catch (error) {
+      logger.error('Failed to update the scheduled task:', error);
     }
   }
 }

@@ -109,7 +109,10 @@ export class PlannerAgent extends BaseAgent<typeof plannerOutputSchema, PlannerO
       const next_steps = stripBoundaryTags(modelOutput.next_steps);
       const challenges = stripBoundaryTags(modelOutput.challenges);
       const reasoning = stripBoundaryTags(modelOutput.reasoning);
-      const followUps = cleanedPlanFollowUps(stripBoundaryTags(modelOutput.follow_ups ?? ''));
+      const schedule = stripBoundaryTags(modelOutput.schedule ?? '');
+      const schedule_task = stripBoundaryTags(modelOutput.schedule_task ?? '');
+      const follow_ups = stripBoundaryTags(modelOutput.follow_ups ?? '');
+      const followUps = cleanedPlanFollowUps(follow_ups);
 
       const cleanedPlan: PlannerOutput = {
         ...modelOutput,
@@ -118,6 +121,9 @@ export class PlannerAgent extends BaseAgent<typeof plannerOutputSchema, PlannerO
         reasoning,
         final_answer,
         next_steps,
+        schedule,
+        schedule_task,
+        follow_ups,
       };
 
       // If task is done, emit the final answer; otherwise emit next steps

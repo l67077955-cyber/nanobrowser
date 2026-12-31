@@ -399,6 +399,7 @@ export default class MessageManager {
    * @returns The filtered BaseMessage object
    */
   private _filterSensitiveData(message: BaseMessage): BaseMessage {
+    let changed = false;
     const replaceSensitive = (value: string): string => {
       let filteredValue = value;
       if (!this.settings.sensitiveData) return filteredValue;
@@ -406,24 +407,39 @@ export default class MessageManager {
       for (const [key, val] of Object.entries(this.settings.sensitiveData)) {
         // Skip empty values to match Python behavior
         if (!val) continue;
-        filteredValue = filteredValue.replace(val, `<secret>${key}</secret>`);
+        const placeholder = `<secret>${key}</secret>`;
+        // split/join replaces every occurrence literally: String.replace replaces only the first, and
+        // interprets `$&` in a key as the matched secret, putting it back into the prompt
+        const next = filteredValue.split(val).join(placeholder);
+        if (next !== filteredValue) changed = true;
+        filteredValue = next;
       }
       return filteredValue;
     };
 
+    let filteredContent: BaseMessage['content'] = message.content;
     if (typeof message.content === 'string') {
-      message.content = replaceSensitive(message.content);
+      filteredContent = replaceSensitive(message.content);
     } else if (Array.isArray(message.content)) {
-      message.content = message.content.map(item => {
+      filteredContent = message.content.map(item => {
         // Add null check to match Python's isinstance() behavior
-        if (typeof item === 'object' && item !== null && 'text' in item) {
-          return { ...item, text: replaceSensitive(item.text) };
+        if (
+          typeof item === 'object' &&
+          item !== null &&
+          'text' in item &&
+          typeof (item as { text?: unknown }).text === 'string'
+        ) {
+          return { ...item, text: replaceSensitive((item as { text: string }).text) };
         }
         return item;
       });
     }
 
-    return message;
+    if (!changed) return message;
+    // keep the caller's message (shared with the navigator history) untouched
+    const stored = message.toDict();
+    (stored.data as unknown as { content: BaseMessage['content'] }).content = filteredContent;
+    return mapStoredMessagesToChatMessages([stored])[0];
   }
 
   /**

@@ -177,7 +177,11 @@ describe('Executor done handling (random scripts)', () => {
       const rnd = mulberry32(seed);
       const maxSteps = int(rnd, 1, 15);
       // the first plan may not accept either, or the run would end before the navigator moves
-      const run = runScript(maxSteps, [], Array.from({ length: 40 }, () => false));
+      const run = runScript(
+        maxSteps,
+        [],
+        Array.from({ length: 40 }, () => false),
+      );
       await run.executor.execute();
       const states = run.events.map(e => e.state);
       expect(run.navigated(), `seed=${seed}`).toBe(maxSteps);
@@ -247,7 +251,10 @@ describe('doMultiAction with a done at a random position (random batches)', () =
         const results = await p;
         if (firstDone === -1) {
           expect(s.ran.length, where).toBe(n);
-          expect(results.some(r => r.isDone), where).toBe(false);
+          expect(
+            results.some(r => r.isDone),
+            where,
+          ).toBe(false);
         } else {
           expect(s.ran.length, `nothing after done: ${where}`).toBe(firstDone + 1);
           expect(results.length, where).toBe(firstDone + 1);

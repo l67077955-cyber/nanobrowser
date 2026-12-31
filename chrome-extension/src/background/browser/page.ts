@@ -324,6 +324,8 @@ export default class Page {
 
   /** When the agent was last told what the page showed */
   private _noticesReadAt = Date.now();
+  /** Notices shown at exactly `_noticesReadAt`, which the next read must not tell again */
+  private _noticesSeenAtBoundary = new Set<string>();
   /** Messages of the page's alert/confirm boxes, which are not in the document */
   private _dialogNotices: PageNotice[] = [];
   /** a confirm or prompt box the page opened and nobody has answered yet */
@@ -382,23 +384,32 @@ export default class Page {
     const page = this._puppeteerPage;
     if (!page) return null;
     const since = this._noticesReadAt;
+    const seenAtBoundary = this._noticesSeenAtBoundary;
     const frames = this._openDialog ? [] : page.frames();
     const read = Promise.all(
       frames.map(frame =>
         frame
           .evaluate(
             (key, since) =>
-              ((window as unknown as Record<string, PageNotice[] | undefined>)[key] ?? []).filter(n => n.t > since),
+              ((window as unknown as Record<string, PageNotice[] | undefined>)[key] ?? []).filter(n => n.t >= since),
             NOTICES_KEY,
             since,
           )
           .catch(() => [] as PageNotice[]),
       ),
     );
-    const timeout = new Promise<PageNotice[][]>(resolve => setTimeout(() => resolve([]), 1000));
-    const notices = [...(await Promise.race([read, timeout])).flat(), ...this._dialogNotices.filter(n => n.t > since)];
-    this._noticesReadAt = Date.now();
-    this._dialogNotices = this._dialogNotices.filter(n => n.t > this._noticesReadAt);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<PageNotice[][]>(resolve => {
+      timer = setTimeout(() => resolve([]), 1000);
+    });
+    const raw = [...(await Promise.race([read, timeout])).flat(), ...this._dialogNotices.filter(n => n.t >= since)];
+    clearTimeout(timer);
+    const notices = raw.filter(n => !(n.t === since && seenAtBoundary.has(n.text)));
+    const readAt = Date.now();
+    // keep notices at the new boundary out of the next read: one landing in the same millisecond is new
+    this._noticesReadAt = readAt;
+    this._noticesSeenAtBoundary = new Set(raw.filter(n => n.t === readAt).map(n => n.text));
+    this._dialogNotices = this._dialogNotices.filter(n => n.t >= readAt);
     return describeNotices(notices.sort((a, b) => a.t - b.t).map(n => n.text));
   }
 
@@ -624,7 +635,9 @@ export default class Page {
       }
       return null;
     });
-    return handle.asElement() as ElementHandle<Element> | null;
+    const scrollable = handle.asElement() as ElementHandle<Element> | null;
+    if (!scrollable) await handle.dispose();
+    return scrollable;
   }
 
   async getContent(): Promise<string> {
@@ -1276,20 +1289,31 @@ export default class Page {
     try {
       // Convert text to lowercase for consistent searching
       const lowerCaseText = text.toLowerCase();
+      // XPath has no escape inside a quoted string: pick the quote it does not contain, or concatenate both
+      const xpathLiteral = (value: string) => {
+        if (!value.includes("'")) return `'${value}'`;
+        if (!value.includes('"')) return `"${value}"`;
+        const pieces = value.split("'").flatMap((part, i) => {
+          const parts: string[] = [];
+          if (i > 0) parts.push(`"'"`);
+          if (part) parts.push(`'${part}'`);
+          return parts;
+        });
+        return `concat(${pieces.join(', ')})`;
+      };
 
       // Try different locator strategies to find all elements containing the text
       const selectors = [
         // Using text selector (equivalent to get_by_text) - for exact text match
         `::-p-text(${text})`,
         // Using XPath selector (contains text) - case insensitive
-        `::-p-xpath(//*[contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '${lowerCaseText}')])`,
+        `::-p-xpath(//*[contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), ${xpathLiteral(lowerCaseText)})])`,
       ];
 
       for (const selector of selectors) {
+        const elements = await this._puppeteerPage.$$(selector).catch(() => null);
+        if (!elements) continue;
         try {
-          // Use $$ to get all matching elements
-          const elements = await this._puppeteerPage.$$(selector);
-
           if (elements.length > 0) {
             // Find visible elements and select the nth occurrence
             const visibleElements = [];
@@ -1318,21 +1342,18 @@ export default class Page {
               await this._scrollIntoViewIfNeeded(targetElement);
               await new Promise(resolve => setTimeout(resolve, 500)); // Wait for scroll to complete
 
-              // Dispose of all element handles to prevent memory leaks
-              for (const element of elements) {
-                await element.dispose();
-              }
-
               return true;
             }
           }
 
-          // Dispose of all element handles to prevent memory leaks
-          for (const element of elements) {
-            await element.dispose();
-          }
+          logger.debug(`Locator attempt failed for selector ${selector}`);
         } catch (e) {
           logger.debug(`Locator attempt failed: ${e}`);
+        } finally {
+          // Dispose of all element handles to prevent memory leaks
+          for (const element of elements) {
+            await element.dispose().catch(() => {});
+          }
         }
       }
       return false;
@@ -1497,7 +1518,8 @@ export default class Page {
         logger.warning(`Could not find iframe with selector: ${cssSelector}`);
         return null;
       }
-      const frame: Frame | null = await frameElement.contentFrame();
+      const frame: Frame | null = await frameElement.contentFrame().catch(() => null);
+      await frameElement.dispose().catch(() => {});
       if (!frame) {
         // throw new Error(`Could not access frame content for selector: ${cssSelector}`);
         logger.warning(`Could not access frame content for selector: ${cssSelector}`);
@@ -2309,6 +2331,7 @@ export default class Page {
         logger.info('Failed to click element, trying again', error);
         try {
           await element.evaluate(el => (el as HTMLElement).click());
+          await this._checkAndHandleNavigation();
         } catch (secondError) {
           // if URLNotAllowedError, throw it
           if (secondError instanceof URLNotAllowedError) {
@@ -2682,10 +2705,16 @@ export default class Page {
       pendingRequests.delete(request);
       lastActivity = Date.now();
     };
+    const onRequestFailed = (request: HTTPRequest) => {
+      if (!pendingRequests.has(request)) return;
+      pendingRequests.delete(request);
+      lastActivity = Date.now();
+    };
 
     // Add event listeners
     this._puppeteerPage.on('request', onRequest);
     this._puppeteerPage.on('response', onResponse);
+    this._puppeteerPage.on('requestfailed', onRequestFailed);
 
     try {
       const startTime = Date.now();
@@ -2714,6 +2743,7 @@ export default class Page {
       // Clean up event listeners
       this._puppeteerPage.off('request', onRequest);
       this._puppeteerPage.off('response', onResponse);
+      this._puppeteerPage.off('requestfailed', onRequestFailed);
     }
     console.debug(`Network stabilized for ${this._config.waitForNetworkIdlePageLoadTime} seconds`);
   }

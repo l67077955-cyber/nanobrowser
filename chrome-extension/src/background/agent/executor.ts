@@ -280,6 +280,11 @@ export class Executor {
     return this.context.stopped;
   }
 
+  /** The step loop is going: a second execute() would drive the same context and step counter */
+  get isRunning(): boolean {
+    return this.running;
+  }
+
   subscribeExecutionEvents(callback: EventCallback): void {
     this.context.eventManager.subscribe(EventType.EXECUTION, callback);
   }
@@ -445,7 +450,13 @@ export class Executor {
    * @returns {Promise<void>}
    */
   async execute(): Promise<void> {
+    if (this.running) {
+      // One executor owns one step loop; starting a second would share the history, browser context and counter
+      throw new Error('Executor is already running');
+    }
     logger.info(`🚀 Executing task: ${this.tasks[this.tasks.length - 1]}`);
+    // mark the loop running before anything can yield, so a concurrent execute() is refused
+    this.running = true;
     // reset the step counter
     const context = this.context;
     context.nSteps = 0;
@@ -454,7 +465,6 @@ export class Executor {
     let backgroundPlan: BackgroundPlan | null = null;
     const taskStarted = performance.now();
     let outcome = 'unknown';
-    this.running = true;
     try {
       this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_START, this.context.taskId);
 
@@ -573,21 +583,21 @@ export class Executor {
 
       if (navigatorEnd === 'failed') {
         outcome = 'failed: navigator gave up';
-        this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_FAIL, this.context.finalAnswer ?? '');
+        await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_FAIL, this.context.finalAnswer ?? '');
         void analytics.trackTaskFailed(this.context.taskId, analytics.categorizeError('navigator gave up'));
       } else if (isCompleted) {
         await this.applySchedule(latestPlanOutput?.result ?? null);
         // Emit final answer if available, otherwise use task ID
         const finalMessage = this.context.finalAnswer || this.context.taskId;
         outcome = 'done';
-        this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_OK, finalMessage);
+        await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_OK, finalMessage);
 
         // Track task completion
         void analytics.trackTaskComplete(this.context.taskId);
       } else if (step >= allowedMaxSteps) {
         outcome = 'failed: max steps reached';
         logger.error('❌ Task failed: Max steps reached');
-        this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_FAIL, t('exec_errors_maxStepsReached'));
+        await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_FAIL, t('exec_errors_maxStepsReached'));
 
         // Track task failure with specific error category
         const maxStepsError = new MaxStepsReachedError(t('exec_errors_maxStepsReached'));
@@ -595,7 +605,7 @@ export class Executor {
         void analytics.trackTaskFailed(this.context.taskId, errorCategory);
       } else if (this.context.stopped) {
         outcome = 'cancelled';
-        this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_CANCEL, t('exec_task_cancel'));
+        await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_CANCEL, t('exec_task_cancel'));
 
         // Track task cancellation
         void analytics.trackTaskCancelled(this.context.taskId);
@@ -610,7 +620,7 @@ export class Executor {
     } catch (error) {
       if (error instanceof RequestCancelledError) {
         outcome = 'cancelled';
-        this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_CANCEL, t('exec_task_cancel'));
+        await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_CANCEL, t('exec_task_cancel'));
 
         // Track task cancellation
         void analytics.trackTaskCancelled(this.context.taskId);
@@ -618,7 +628,7 @@ export class Executor {
         const errorMessage = error instanceof Error ? error.message : String(error);
         outcome = `failed: ${describeError(error)}`;
         logger.error(`❌ Task failed: ${describeError(error)}`, error);
-        this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_FAIL, t('exec_task_fail', [errorMessage]));
+        await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_FAIL, t('exec_task_fail', [errorMessage]));
 
         // Track task failure with detailed error categorization
         const errorCategory = analytics.categorizeError(error instanceof Error ? error : errorMessage);
@@ -991,14 +1001,14 @@ export class Executor {
       }
 
       if (this.context.stopped) {
-        this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_CANCEL, t('exec_replay_cancel'));
+        await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_CANCEL, t('exec_replay_cancel'));
       } else {
-        this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_OK, t('exec_replay_ok'));
+        await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_OK, t('exec_replay_ok'));
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       replayLogger.error(`Replay failed: ${errorMessage}`);
-      this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_FAIL, t('exec_replay_fail', [errorMessage]));
+      await this.context.emitEvent(Actors.SYSTEM, ExecutionState.TASK_FAIL, t('exec_replay_fail', [errorMessage]));
     }
 
     return results;
