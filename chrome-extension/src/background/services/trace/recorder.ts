@@ -17,6 +17,8 @@ const logger = createLogger('trace');
 
 /** Entries are written this long after the first one waiting, in one transaction */
 const FLUSH_DELAY_MS = 1000;
+/** how long a flush waits for a response body that is still being read */
+const BODY_WAIT_MS = 2000;
 /** Traces of this many chats are kept; older ones are dropped when a newer one starts */
 export const MAX_TRACED_SESSIONS = 100;
 
@@ -227,13 +229,19 @@ export class TraceRecorder {
     });
   }
 
-  /** Writes what is waiting; the writes of one recorder go one after another */
+  /** Writes what is waiting; the writes of one recorder go one after another. A response body still being read
+   * is waited for only so long: one that arrives later is written with the next entry */
   flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.writing = this.writing
       .then(async () => {
-        if (this.pending.size) await Promise.allSettled([...this.pending]);
+        if (this.pending.size) {
+          await Promise.race([
+            Promise.allSettled([...this.pending]),
+            new Promise(resolve => setTimeout(resolve, BODY_WAIT_MS)),
+          ]);
+        }
         const entries = this.entries;
         const blobs = this.blobs;
         this.entries = [];

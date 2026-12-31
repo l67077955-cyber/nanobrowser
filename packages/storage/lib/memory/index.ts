@@ -42,10 +42,10 @@ export const memoryStore = {
     return entry;
   },
 
-  /** Returns false without storing when the text is empty, looks like a credential or the entry is gone */
-  async update(id: string, content: string): Promise<boolean> {
+  /** What became of the text: stored, not stored because it looks like a credential, or the entry is gone */
+  async update(id: string, content: string): Promise<'stored' | 'rejected' | 'gone'> {
     const text = content.trim();
-    if (!text || looksSecret(text)) return false;
+    if (!text || looksSecret(text)) return 'rejected';
     let found = false;
     await storage.set(prev => ({
       entries: (prev?.entries ?? []).map(e => {
@@ -54,7 +54,7 @@ export const memoryStore = {
         return { ...e, content: text, updatedAt: Date.now() };
       }),
     }));
-    return found;
+    return found ? 'stored' : 'gone';
   },
 
   async remove(id: string): Promise<void> {

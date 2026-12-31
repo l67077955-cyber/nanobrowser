@@ -102,11 +102,17 @@ export function createStorage<D = string>(key: string, fallback: D, config?: Sto
   // Every write takes the key's lock (when Web Locks exist) and an update function reads the stored value
   // afresh inside it. A plain write takes the lock too: otherwise an update that read before the write can
   // land after it and bring back what the write replaced.
+  // An update that hands back what it was given changes nothing: nothing is stored, and the read it made
+  // only fills a cache that was still empty.
   const write = async (valueOrUpdate: ValueOrUpdate<D>, fresh: boolean) => {
     let next: D;
     if (typeof valueOrUpdate === 'function') {
       const base = fresh || !initedCache ? await get() : (cache as D);
       next = await updateCache(valueOrUpdate, base);
+      if (next === base) {
+        if (!initedCache) setCache(base);
+        return;
+      }
     } else {
       next = valueOrUpdate;
     }

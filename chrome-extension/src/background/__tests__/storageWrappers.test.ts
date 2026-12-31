@@ -210,10 +210,10 @@ describe('storage wrapper updates', () => {
     expect(added?.content).toBe('likes tea');
     expect(await memoryStore.add('   ')).toBeNull();
     expect(await memoryStore.add(' my password is hunter2 ')).toBeNull();
-    expect(await memoryStore.update(added!.id, '  ')).toBe(false);
-    expect(await memoryStore.update(added!.id, ' my api key is abc ')).toBe(false);
-    expect(await memoryStore.update('missing-id', 'likes coffee')).toBe(false);
-    expect(await memoryStore.update(added!.id, '  likes coffee ')).toBe(true);
+    expect(await memoryStore.update(added!.id, '  ')).toBe('rejected');
+    expect(await memoryStore.update(added!.id, ' my api key is abc ')).toBe('rejected');
+    expect(await memoryStore.update('missing-id', 'likes coffee')).toBe('gone');
+    expect(await memoryStore.update(added!.id, '  likes coffee ')).toBe('stored');
     const entries = await memoryStore.getAll();
     expect(entries).toEqual([{ ...added!, content: 'likes coffee', updatedAt: expect.any(Number) }]);
   });

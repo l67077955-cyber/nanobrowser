@@ -64,9 +64,10 @@ export const MemorySettings = () => {
     if (!editing) return;
     const text = editing.text.trim();
     if (!text) return;
-    const stored = await memoryStore.update(editing.id, text);
-    setNotice(stored ? '' : t('options_memory_secretRejected'));
-    if (stored) setEditing(null);
+    const result = await memoryStore.update(editing.id, text);
+    // an entry deleted meanwhile is no longer there to edit; only a text that looks like a credential is refused
+    if (result !== 'rejected') setEditing(null);
+    setNotice(result === 'rejected' ? t('options_memory_secretRejected') : '');
     await load();
   };
 

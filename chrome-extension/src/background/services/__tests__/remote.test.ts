@@ -140,9 +140,13 @@ describe('RemoteControl', () => {
     const { remote, sockets } = setup({ run_task: run });
     remote.apply(CONFIG);
     sockets[0].receive({ type: 'hello_ack' });
-    expect(() => sockets[0].onmessage?.({ data: 'null' })).not.toThrow();
-    expect(() => sockets[0].onmessage?.({ data: '[]' })).not.toThrow();
-    expect(() => sockets[0].onmessage?.({ data: '"text"' })).not.toThrow();
+    // the guard is awaited: without it the handler rejects, which a synchronous call never shows
+    const handleMessage = (data: string) =>
+      (remote as unknown as { handleMessage: (data: unknown) => Promise<void> }).handleMessage(data);
+    for (const data of ['null', '[]', '"text"']) {
+      sockets[0].onmessage?.({ data });
+      await expect(handleMessage(data)).resolves.toBeUndefined();
+    }
     await settle();
     expect(run).not.toHaveBeenCalled();
   });

@@ -178,6 +178,28 @@ describe('TraceRecorder', () => {
     expect(blobValue(blobs, http?.kind === 'http' ? http.response : undefined)).toEqual({ ok: true });
   });
 
+  it('does not wait forever for a body that never arrives: the entries before it are written', async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, entries } = memoryStore();
+      // a body that is never read to its end
+      const stream = new ReadableStream<Uint8Array>({ start: () => {} });
+      const fetchImpl = vi.fn(async () => new Response(stream, { status: 200 })) as unknown as typeof fetch;
+      const recorder = new TraceRecorder('chat-1', { store, fetchImpl });
+      await recorder.fetch('https://jev.example/v1', { body: '{}' });
+      recorder.task('first task', 'new', {});
+      const flushed = recorder.flush();
+      // nothing is written while the body is waited for, then the wait is given up
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(store.append).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await flushed;
+      expect(entries.map(entry => entry.kind)).toEqual(['task']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('records a request that failed and lets the error through', async () => {
     const { store, entries } = memoryStore();
     const fetchImpl = vi.fn(async () => {

@@ -769,6 +769,23 @@ async function runScheduledTask(entry: ScheduledTask): Promise<ScheduledRunEnd |
     result: 'The task stopped before it was finished',
     sessionId: taskId,
   };
+  const ended = runScheduledAgent(entry, instance, end).finally(() => {
+    if (instance.run === ended) {
+      instance.run = null;
+      instance.active = false;
+    }
+    dropInstance(instance);
+  });
+  // Registered like a panel's run: a follow-up or a new task in this chat waits for it, instead of spinning
+  // on an agent that counts as active with nothing to wait for
+  instance.run = ended;
+  await ended;
+  return end;
+}
+
+/** The run of a scheduled task, in the agent of the chat made for it; what became of it is written to `end` */
+async function runScheduledAgent(entry: ScheduledTask, instance: Instance, end: ScheduledRunEnd): Promise<void> {
+  const taskId = instance.taskId;
   let executor: Executor | null = null;
   try {
     const window = await chrome.windows.create({ url: 'about:blank', focused: false, state: 'normal' });
@@ -812,8 +829,6 @@ async function runScheduledTask(entry: ScheduledTask): Promise<ScheduledRunEnd |
   } catch (error) {
     end.result = error instanceof Error ? error.message : String(error);
   } finally {
-    instance.active = false;
-    dropInstance(instance);
     await executor?.cleanup();
     if (instance.windowId !== null) await chrome.windows.remove(instance.windowId).catch(() => {});
   }
@@ -832,7 +847,6 @@ async function runScheduledTask(entry: ScheduledTask): Promise<ScheduledRunEnd |
     )
     .catch(error => logger.error('Failed to save the scheduled run:', error));
   if (!panels.size) void chrome.action.setBadgeText({ text: '•' });
-  return end;
 }
 
 new Scheduler(runScheduledTask).start();

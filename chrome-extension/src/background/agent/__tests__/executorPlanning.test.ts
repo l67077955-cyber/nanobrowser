@@ -6,7 +6,13 @@ import type { PlannerOutput } from '../agents/planner';
 import { Executor } from '../executor';
 import { ExecutionState } from '../event/types';
 
-vi.mock('@extension/storage/lib/chat', () => ({ chatHistoryStore: { storeAgentContext: async () => {} } }));
+const stepHistory = JSON.stringify({ history: [{ action: 'click', index: 1 }] });
+vi.mock('@extension/storage/lib/chat', () => ({
+  chatHistoryStore: {
+    storeAgentContext: async () => {},
+    loadAgentStepHistory: async () => ({ history: stepHistory }),
+  },
+}));
 vi.mock('../../services/analytics', () => ({
   analytics: { trackTaskStart: async () => {}, trackTaskComplete: async () => {}, trackTaskFailed: async () => {} },
 }));
@@ -145,6 +151,41 @@ describe('Executor lifecycle', () => {
     release();
     await executed;
     expect(handlersDone).toBe(true);
+  });
+
+  it('does not resolve replayHistory before its terminal event handlers finish', async () => {
+    // replay ends with a message of its own, which the background reads from the extension's messages
+    vi.stubGlobal('chrome', { i18n: { getMessage: (key: string) => key } });
+    try {
+      const run = scripted([plan(true, 'finished')], [0]);
+      const internals = run.executor as unknown as { navigator: { executeHistoryStep: () => Promise<unknown[]> } };
+      internals.navigator.executeHistoryStep = async () => [];
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let entered = false;
+      let handlersDone = false;
+      let replayDone = false;
+      run.executor.subscribeExecutionEvents(async event => {
+        if (event.state !== ExecutionState.TASK_OK) return;
+        entered = true;
+        await gate;
+        handlersDone = true;
+      });
+      const replayed = run.executor.replayHistory('session').then(() => {
+        replayDone = true;
+      });
+      for (let i = 0; i < 100 && !entered; i++) await new Promise(resolve => setTimeout(resolve, 0));
+      expect(entered).toBe(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(replayDone).toBe(false);
+      release();
+      await replayed;
+      expect(handlersDone).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

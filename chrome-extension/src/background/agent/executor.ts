@@ -132,6 +132,8 @@ export class Executor {
   private modeNote: string | null = null;
   /** the step loop is going: a message sent now is taken in by this run */
   private running = false;
+  /** an execute() call is in flight, from its first line to its last: a second one would drive the same context */
+  private executing = false;
   /** the navigator went round in circles or read a page's text: the planner looks again before its next step */
   private planBeforeNextStep = false;
   /** how many history steps have already been read for things to remember */
@@ -280,9 +282,9 @@ export class Executor {
     return this.context.stopped;
   }
 
-  /** The step loop is going: a second execute() would drive the same context and step counter */
+  /** An execute() call is in flight: a second one would drive the same context and step counter */
   get isRunning(): boolean {
-    return this.running;
+    return this.executing;
   }
 
   subscribeExecutionEvents(callback: EventCallback): void {
@@ -450,12 +452,13 @@ export class Executor {
    * @returns {Promise<void>}
    */
   async execute(): Promise<void> {
-    if (this.running) {
+    if (this.executing) {
       // One executor owns one step loop; starting a second would share the history, browser context and counter
       throw new Error('Executor is already running');
     }
     logger.info(`🚀 Executing task: ${this.tasks[this.tasks.length - 1]}`);
-    // mark the loop running before anything can yield, so a concurrent execute() is refused
+    // mark the call and the loop as in flight before anything can yield, so a concurrent execute() is refused
+    this.executing = true;
     this.running = true;
     // reset the step counter
     const context = this.context;
@@ -635,7 +638,7 @@ export class Executor {
         void analytics.trackTaskFailed(this.context.taskId, errorCategory);
       }
     } finally {
-      this.running = false;
+      this.executing = false;
       logger.info(
         `🏁 Task ${this.context.taskId} ${outcome} after ${context.nSteps} steps in ${Math.round((performance.now() - taskStarted) / 1000)}s`,
       );

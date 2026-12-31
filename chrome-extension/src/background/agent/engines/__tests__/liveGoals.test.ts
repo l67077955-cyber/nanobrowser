@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { type DOMBaseNode, DOMElementNode, DOMTextNode } from '@src/background/browser/dom/views';
 import type { BrowserState } from '@src/background/browser/views';
-import { ActionResult } from '@src/background/agent/types';
+import type { ActionResult } from '@src/background/agent/types';
 import { JevDecisionEngine } from '../jev';
 import { createChatModel } from '@src/background/agent/helper';
 import { navigatorSystemPromptTemplate } from '@src/background/agent/prompts/templates/navigator';
@@ -188,12 +188,13 @@ describe.skipIf(!live)('live goals: Jev fast path and Navigator model (Token Hub
       });
       const system = new SystemMessage(navigatorSystemPromptTemplate.replace('{{max_actions}}', '10').trim());
 
-      const report: Record<string, unknown> = {
+      type Run = { correct: string; latencyMs: ReturnType<typeof summary>; deferred?: string[]; errors: string[] };
+      const report = {
         at: new Date().toISOString(),
         jevModel: jevKey!.startsWith('sk-or-') ? 'typesafe/jev-1.14:latest @ openrouter' : 'jev-latest @ typesafe',
         llmModel: `${TOKENHUB_MODEL} @ ${new URL(TOKENHUB_BASE_URL).host}`,
-        jev: {} as Record<string, unknown>,
-        llm: {} as Record<string, unknown>,
+        jev: {} as Record<string, Run>,
+        llm: {} as Record<string, Run>,
       };
 
       for (const fixture of fixtures()) {
@@ -241,7 +242,7 @@ describe.skipIf(!live)('live goals: Jev fast path and Navigator model (Token Hub
                 ),
               ],
               { signal: AbortSignal.timeout(timeout) },
-            )) as { parsed?: { action: Record<string, unknown>[] } };
+            )) as unknown as { parsed?: { action: Record<string, unknown>[] } };
             llmLatency.push(performance.now() - started);
             const first = response.parsed?.action?.[0] ?? {};
             const name = Object.keys(first)[0];

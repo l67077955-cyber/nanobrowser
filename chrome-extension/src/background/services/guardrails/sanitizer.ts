@@ -61,7 +61,13 @@ function mayMatch(pattern: CompiledPattern, lower: string): boolean {
 
 /** Remove the invisible and compatibility characters that hide a pattern from the regexes */
 function normalizeContent(content: string): string {
-  return content.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '');
+  return (
+    content
+      .normalize('NFKC')
+      // each code point stands alone here: the combining ones are matched on their own, not as a pair
+      // eslint-disable-next-line no-misleading-character-class
+      .replace(/[\u00AD\u034F\u061C\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF]/g, '')
+  );
 }
 
 /**
